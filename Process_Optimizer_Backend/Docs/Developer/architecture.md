@@ -4,8 +4,8 @@
 
 | Project | Kind | Depends on | Contains |
 |---|---|---|---|
-| `ProjectOptimizerAPI` | ASP.NET Core web project (`Microsoft.NET.Sdk.Web`) | `ProjectOptimizerLib` | Controllers, services, repositories, unit of work, DbContext, EF configurations, migrations, Mapster configs, exception handler, the diagram analysis engine (`Lib/Analysis`) |
-| `ProjectOptimizerLib` | Class library, no package references | – | DTOs (`DTO/`), enums (`Enum/`), EF entity POCOs (`Model/`), the frontend JSON format (`Model/Process/`) |
+| `ProjectOptimizerAPI` | ASP.NET Core web project (`Microsoft.NET.Sdk.Web`) | `ProjectOptimizerLib` | Controllers, JWT authentication, services, repositories, unit of work, DbContext, EF configurations, migrations, Mapster configs, exception handler, the diagram analysis engine (`Lib/Analysis`) |
+| `ProjectOptimizerLib` | Class library, no package references | – | DTOs (`DTO/`), enums (`Enum/`), EF entity POCOs (`Model/`: `User`, `Project`, `Diagram`), the frontend JSON format (`Model/Process/`) |
 | `ProjectOptimizerTests` | xUnit test project | both | Unit tests (analysis engine and services) and integration tests (HTTP through `WebApplicationFactory<Program>`) |
 
 `ProjectOptimizerLib` has no package dependency. Its only attributes are `System.ComponentModel.DataAnnotations`
@@ -20,16 +20,20 @@ flowchart LR
     Client([HTTP client / Swagger UI]) --> Pipeline
     subgraph Pipeline[ASP.NET Core pipeline]
         EH[UseExceptionHandler<br/>ApiExceptionHandler]
+        AU[UseAuthentication + UseAuthorization<br/>JWT bearer, Authorize on ApiControllerBase]
         MV[Model binding + Data Annotations<br/>InvalidModelStateResponseFactory]
     end
     Pipeline --> C[Controllers<br/>ApiControllerBase]
-    C --> S[Services<br/>ProjectService, DiagramService,<br/>ScenarioService]
+    C --> S[Services<br/>AuthService, ProjectService, DiagramService,<br/>ScenarioService, OptimizationService]
     S --> H[Service helpers<br/>ProjectAccessGuard, DiagramResolver,<br/>ScenarioCatalog]
+    S --> CU[CurrentUserService<br/>sub claim of the token]
+    H --> CU
+    S --> T[JwtTokenService,<br/>PasswordHasher of User]
     S --> U[IUnitOfWork<br/>UnitOfWork]
     H --> U
-    U --> R[Repositories<br/>Repository&lt;TEntity&gt; +<br/>Project/Diagram]
+    U --> R[Repositories<br/>Repository&lt;TEntity&gt; +<br/>User/Project/Diagram]
     R --> D[(ProjectOptimizerDbContext<br/>SQLite)]
-    S --> A[Analysis engine - singletons<br/>DiagramAnalyzer, DiagramFactory,<br/>ScenarioBuilder, ResourceLimitCalculator]
+    S --> A[Analysis engine - singletons<br/>DiagramAnalyzer, DiagramFactory,<br/>ScenarioBuilder, ResourceLimitCalculator,<br/>DependencyMatrixBuilder, ProcessOptimizer]
     H --> A
     A --> MC[(IMemoryCache)]
     S -. throws ApiException .-> EH
@@ -39,10 +43,11 @@ flowchart LR
 
 | Layer | Folder | May use | Must not |
 |---|---|---|---|
-| Controller | `ProjectOptimizerAPI/Controllers` | one `I*Service`, `ApiControllerBase.Success/Created`, `NoContent()`, `File(...)` | touch repositories, the DbContext, entities, `try/catch`, `ModelState.IsValid` |
-| Service | `Lib/Service` | `IUnitOfWork`, the service helpers, the analysis interfaces, `TimeProvider`, Mapster | touch `HttpContext`, `IActionResult` or the DbContext |
-| Service helper | `Lib/Service` (`ProjectAccessGuard`, `DiagramResolver`, `ScenarioCatalog`) | `IUnitOfWork`, analysis interfaces | return DTOs to controllers directly |
-| Unit of work | `Lib/Collection/UnitOfWork.cs` | the two repositories and the DbContext | contain business rules |
+| Controller | `ProjectOptimizerAPI/Controllers` | one `I*Service`, `ApiControllerBase.Success/Created`, `NoContent()`, `File(...)`, `[AllowAnonymous]` (register and login only) | touch repositories, the DbContext, entities, the `User` claims, `try/catch`, `ModelState.IsValid` |
+| Service | `Lib/Service` | `IUnitOfWork`, the service helpers, `ICurrentUserService`, `ITokenService`, `IPasswordHasher<User>`, the analysis interfaces, `TimeProvider`, Mapster | touch `HttpContext`, `IActionResult` or the DbContext |
+| Service helper | `Lib/Service` (`ProjectAccessGuard`, `DiagramResolver`, `ScenarioCatalog`) | `IUnitOfWork`, `ICurrentUserService`, analysis interfaces | return DTOs to controllers directly |
+| Current user | `Lib/Service/CurrentUserService.cs` | `IHttpContextAccessor`; it is the only class that reads the caller's identity | contain business rules |
+| Unit of work | `Lib/Collection/UnitOfWork.cs` | the three repositories and the DbContext | contain business rules |
 | Repository | `Lib/Repository` | `ProjectOptimizerDbContext`, Mapster `ProjectToType<T>()` | contain business rules (except throwing `NotFoundException` for a required row) |
 | Analysis engine | `Lib/Analysis` (+ records in `Lib/Analysis/Model`) | other analysis interfaces, `IMemoryCache`, DTO types for its output | touch the database or the HTTP context |
 
@@ -51,7 +56,8 @@ All contracts (`I*Service`, `I*Repository`, `IUnitOfWork`, the analysis interfac
 
 ## Request flow for an analysis request
 
-The sequence below shows `GET /api/projects/{projectId}/scenarios/{index}`, which uses every layer.
+The sequence below shows `GET /api/projects/{projectId}/scenarios/{index}`, which uses every layer. Before the
+controller runs, the authentication middleware has validated the bearer token (401 otherwise).
 
 ```mermaid
 sequenceDiagram
@@ -66,7 +72,7 @@ sequenceDiagram
     C->>S: GetScenarioAsync(projectId, index)
     S->>K: GetIndexedDiagramAsync(projectId)
     K->>R: ResolveAsync(projectId)
-    R->>G: GetProjectAsync(projectId)  (404)
+    R->>G: GetProjectAsync(projectId)  (404 unknown or not owned)
     R->>U: DiagramRepository.FindAsync  (404 if missing)
     K->>A: Analyze(contentSha256, bpmnXml)
     K-->>K: EnsureOptimizable (409) / EnsureIndexable (409)
@@ -116,8 +122,8 @@ There are two levels of validation:
 
 ### Errors
 
-Three exception types carry a status code: `InvalidRequestException` (400), `NotFoundException` (404) and
-`ConflictException` (409). `ApiExceptionHandler` (`IExceptionHandler`) is registered with
+Four exception types carry a status code: `InvalidRequestException` (400), `UnauthorizedException` (401),
+`NotFoundException` (404) and `ConflictException` (409). `ApiExceptionHandler` (`IExceptionHandler`) is registered with
 `AddExceptionHandler<ApiExceptionHandler>()` and activated by `app.UseExceptionHandler()`. It translates exceptions
 in one place:
 
@@ -127,6 +133,9 @@ in one place:
 - Any other exception → 500 `"An unexpected error occurred."`.
 
 It logs 4xx results as warnings (status code and message only) and 5xx results as errors (with the exception).
+
+The 401 for a missing or invalid token does not pass through this handler: the JWT bearer handler's `OnChallenge`
+event writes the same envelope itself (see [Authentication](#authentication)).
 
 ### Mapping
 
@@ -155,13 +164,21 @@ it. [services.md](services.md#caching) describes the keys, sizes and expirations
 ### CORS
 
 `AddCorsPolicy` registers the policy `Frontend` with the origins from `Cors:AllowedOrigins`, the headers
-`Authorization` and `Content-Type`, and any method. The Development settings allow `http://localhost:5173` and
+`Authorization` and `Content-Type`, and any method. It exposes `Content-Disposition` (download file name) and
+`Location` (created resources) to browser scripts. The Development settings allow `http://localhost:5173` and
 `http://localhost:3000`. The base `appsettings.json` allows no origins.
 
 ### Authentication
 
-There is none in phase 1. `app.UseAuthorization()` is in the pipeline, but no `[Authorize]` attribute and no scheme
-exist.
+JWT bearer tokens (HS256, 60 minutes) are issued by `POST /api/auth/login`. `AddJwtAuthentication` registers the
+`JwtBearer` scheme as the default, and `app.UseAuthentication()` runs before `app.UseAuthorization()`.
+`ApiControllerBase` carries `[Authorize]`, so every action needs a valid token except `AuthController.Register` and
+`Login` (`[AllowAnonymous]`). Without one, `JwtBearerEvents.OnChallenge` answers 401 `"Authentication is required."`
+in the envelope, with `WWW-Authenticate: Bearer`. There are no roles, so the API never answers 403.
+
+Ownership is enforced in the services, not by attributes. `ProjectAccessGuard` loads every project by its id **and**
+`ICurrentUserService.UserId`, and answers 404 for another user's project exactly as for an unknown id. The project
+list and the name check filter by owner. [authentication.md](authentication.md) has the details.
 
 ## Design decisions
 
@@ -170,10 +187,11 @@ code differ are listed in [validation-and-errors.md](validation-and-errors.md#kn
 
 | Topic | Decision | Reason |
 |---|---|---|
-| Delivery phase | Only phase 1 (spec doc 09 §9.1–9.2) is built. Users/auth, ownership and optimization are not implemented. | Binding user note. |
-| Authentication | None. All endpoints are anonymous; there is no User entity and no JWT. | Phase-1 deviation table. |
-| Project names | No owner. Names are unique **globally**, compared trimmed and upper-cased (`NormalizedName`) and backed by a unique index. | BR-04 as changed for phase 1. |
-| Single project guard | Every project-scoped request goes through `IProjectAccessGuard`. | Phase 2 only has to add the owner condition there (spec 09 §9.4). |
+| Delivery phase | Phase 1 (spec doc 09 §9.1–9.2) plus, from phase 2, the basic users and authentication of spec doc 03 (§9.3), the matrix and a synchronous optimizer. Password change, account deletion, lockout (BR-20), the password blocklist (BR-21), rate limiting (NFR-09), refresh tokens, seeded users and the asynchronous optimization-run job model are not implemented. | Binding user notes; "very basic" user management. |
+| Authentication | Own `User` entity, no Identity tables, no roles. Passwords hashed with `PasswordHasher<User>` (PBKDF2, 210 000 iterations). JWT bearer, HS256 pinned, 60 minutes, claims `sub`, `email`, `name`; issuer, audience, lifetime and signature validated with a clock skew of 1 minute. `[Authorize]` on `ApiControllerBase`; only register and login are anonymous. Logout means the client discards the token. | Spec doc 03 §3.1 (NIST SP 800-63B-4, OWASP, RFC 8725). |
+| Ownership | Every project has a required `OwnerId`, always taken from the token. Another user's project answers **404**, not 403, with the same message as an unknown id. | BR-03; prevents enumerating project ids. |
+| Project names | Unique **per owner**, compared trimmed and upper-cased (`NormalizedName`) and backed by the unique index (`OwnerId`, `NormalizedName`). | BR-04. |
+| Single project guard | Every project-scoped request goes through `IProjectAccessGuard`, which checks existence and ownership in one query. The list and the name check, which have no project id, filter by owner in `ProjectRepository`. | One choke point (spec 09 §9.4): the diagram, scenario and optimization services needed no change for ownership. |
 | Diagram storage | Exactly one `Diagram` row per project (primary key = `ProjectId`) that stores the XML verbatim (a JSON save is converted to XML first), its SHA-256 hash, size, validation summary and the planned limits. Saving overwrites the row in place; there is no revision history and no optimistic-concurrency check (last write wins). | Simplification of spec 01 §1.5, 04 §4.2. |
 | Analysis components | Pure, stateless algorithms in `Lib/Analysis`, registered as singletons; in-memory records in `Lib/Analysis/Model`. | Spec 04 §4.3/§4.9. |
 | Parse issues vs. validator issues | The parser reports DV-01, 04, 05, 09, 16. The validator adds the other codes and sorts all issues by code, element id and message. Issues are not exposed by an endpoint; the diagram stores only its error and warning counts and `IsOptimizable`. | One owner per code; deterministic output (NFR-18). |
@@ -184,11 +202,14 @@ code differ are listed in [validation-and-errors.md](validation-and-errors.md#kn
 | Scenario contents | Built from the parsed graph. CPM runs on events, gateways and tasks. | Spec 08 §8.4. |
 | Scenario list | `GET …/scenarios` returns every full `ScenarioDTO` in index order, without paging. Above `AnalysisLimits.MaxListedScenarios` (1000) it answers 409; clients then request scenarios one by one. | Keeps the response size bounded. |
 | Resource limits | A dynamic program over the structure tree. Limits are recomputed per request; the planned `maxCost` and `maxDurationBound` are also stored on the diagram at save time (FR-72). | Spec 08 §8.6. |
+| Dependency matrix | Full form only (every node, gateways included), dense, in the deterministic topological order; `matrix[i][j] = 1` ⇔ `j` depends on `i`; the diagonal is `parallelizable`. No Activity form, sparse format or reachability. | Spec 02 §2.1–2.4, reduced to what the optimizer needs. |
+| Optimizer | A MILP on the matrix, solved with SCIP from Google OR-Tools (bundled native solver, no install). Binary node/edge variables encode the gateway semantics; continuous start times use `s_j ≥ s_i + d_i·x_i` on every edge (no big-M). Two stages: minimise the objective, then the other value with the first held at its optimum. 10 s per stage, otherwise 409. | The request asked for a GLPK-like solver and a lexicographic tie-break; big-M timed out on 15 chained XOR blocks. |
+| Optimizer output | The solver's choices are ranked into the canonical scenario index (`ScenarioIndexer.Rank`) and the scenario is built by the existing CPM, so totals and schedule equal `GET …/scenarios/{index}` exactly (decimals, not doubles). The process is returned as the frontend's `{ states, branches }` JSON and as BPMN XML via `ProcessJsonConverter`. | One source of truth for scenario values; the UI can show the result with the code it already has. |
 | Caching | One size-limited `IMemoryCache`. Entries are keyed by content hash, so identical XML in any project shares them, and an overwritten diagram simply stops being looked up. | Spec 08 §8.5. |
-| Check order on scenario endpoints | formal 400 → 404 project → 404 diagram missing → 409 diagram errors → 409 too many scenarios → 404 index ≥ count. | Spec 04 §4.7. |
+| Check order on scenario endpoints | 401 no valid token → formal 400 → 404 project unknown or not owned → 404 diagram missing → 409 diagram errors → 409 too many scenarios → 404 index ≥ count. The optimization uses the same order and ends with 409 when the solver does not finish. | Spec 04 §4.7. |
 | Delete behaviour | Project → diagram cascades (hard delete). | BR-16. |
 | Request body limit | `[RequestSizeLimit(3 MiB)]` on both save actions. A framework 413 is mapped to an envelope instead of a 500. | NFR-08. |
 | Enums | Serialised as strings (`JsonStringEnumConverter`), stored as strings (`HasConversion<string>()`), and validated with `[EnumDataType]`. | VAL-12/14/60. |
 | HTTP caching headers (NFR-19) | Not built. | Optional in the specification. |
 | Timestamps | UTC `DateTime` from `TimeProvider`. | Testability. |
-| OpenAPI | Swashbuckle, Development only, at `/swagger`, with XML comments and no security definition. | SDK 8 (`openApiMode = swashbuckle`). |
+| OpenAPI | Swashbuckle, Development only, at `/swagger`, with XML comments and a global bearer security scheme (the **Authorize** button). | SDK 8 (`openApiMode = swashbuckle`); NFR-03. |

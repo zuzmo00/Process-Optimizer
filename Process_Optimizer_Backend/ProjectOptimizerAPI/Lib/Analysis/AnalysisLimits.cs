@@ -15,6 +15,7 @@ namespace ProjectOptimizerAPI.Lib.Analysis
 		public const int OrderingVersion = 1;
 		public const int MaxSaveRequestBytes = 3 * 1024 * 1024;
 		public const long MaxPathCount = MaxSafeInteger;
+		public const int OptimizationTimeLimitSeconds = 10;
 
 		public static bool IsIndexable(BigInteger scenarioCount) => scenarioCount <= MaxIndexableScenarios;
 

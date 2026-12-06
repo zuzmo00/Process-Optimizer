@@ -277,6 +277,16 @@ namespace ProjectOptimizerTests.Unit.Service
 		}
 
 		[Fact]
+		public async Task GetDiagramFileAsync_NameWithWindowsOnlyForbiddenCharacters_ReplacesThemOnEveryPlatform()
+		{
+			var project = await TestData.AddProjectAsync(name: "a\\b:c*d?e<f>g|h");
+
+			var file = await _service.GetDiagramFileAsync(project.Id);
+
+			Assert.Equal("a_b_c_d_e_f_g_h.bpmn", file.FileName);
+		}
+
+		[Fact]
 		public async Task GetDiagramFileAsync_UnknownProject_ThrowsNotFound()
 		{
 			var projectId = Guid.NewGuid();

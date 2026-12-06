@@ -16,7 +16,10 @@ more than 9 007 199 254 740 991 (2^53 − 1) scenarios; the resource limits are 
 
 Durations are in the project's `timeUnit`, costs in its `currency` (the current project settings).
 
-**Authorization:** none (phase 1).
+**Authorization:** every endpoint requires `Authorization: Bearer <accessToken>` (see [auth.md](auth.md)). Without a
+valid token the answer is **401** `Authentication is required.` with the header `WWW-Authenticate: Bearer`,
+before any other check. You only see and change **your own** projects: a project of another user answers **404**
+`Project with id '…' was not found.`, exactly like an id that does not exist.
 
 - [Count scenarios](#count-scenarios)
 - [Get one scenario](#get-one-scenario)
@@ -42,7 +45,8 @@ Returns how many scenarios the diagram has, without building any of them. Cheap,
 | Status | When | Body |
 |---|---|---|
 | 200 OK | counted | `ApiResponse<ScenarioCountDTO>` |
-| 404 Not Found | no project with this id | error envelope |
+| 401 Unauthorized | no valid bearer token | error envelope, `Authentication is required.` |
+| 404 Not Found | you have no project with this id | error envelope |
 | 409 Conflict | the diagram has validation errors, or more than 2^53 − 1 scenarios | error envelope |
 
 `ScenarioCountDTO`: `orderingVersion` (integer, currently `1`), `count` (integer).
@@ -60,7 +64,8 @@ Returns how many scenarios the diagram has, without building any of them. Cheap,
 **Example**
 
 ```bash
-curl http://localhost:5212/api/projects/{projectId}/scenario-count
+curl http://localhost:5212/api/projects/{projectId}/scenario-count \
+  -H "Authorization: Bearer <accessToken>"
 ```
 
 ---
@@ -86,7 +91,8 @@ or Gantt chart.
 |---|---|---|
 | 200 OK | found | `ApiResponse<ScenarioDTO>` |
 | 400 Bad Request | `index` < 0 (`The scenario index must be zero or greater.`) | error envelope |
-| 404 Not Found | no project with this id, or `index` ≥ scenario count (`The scenario does not exist for this diagram.`) | error envelope |
+| 401 Unauthorized | no valid bearer token | error envelope, `Authentication is required.` |
+| 404 Not Found | you have no project with this id, or `index` ≥ scenario count (`The scenario does not exist for this diagram.`) | error envelope |
 | 409 Conflict | the diagram has validation errors, or more than 2^53 − 1 scenarios | error envelope |
 
 `ScenarioDTO`
@@ -167,7 +173,8 @@ or Gantt chart.
 **Example**
 
 ```bash
-curl "http://localhost:5212/api/projects/{projectId}/scenarios/1"
+curl "http://localhost:5212/api/projects/{projectId}/scenarios/1" \
+  -H "Authorization: Bearer <accessToken>"
 ```
 
 ---
@@ -195,7 +202,8 @@ request the scenarios one by one with [Get one scenario](#get-one-scenario) (ind
 | Status | When | Body |
 |---|---|---|
 | 200 OK | listed | `ApiResponse<ScenarioDTO[]>` |
-| 404 Not Found | no project with this id | error envelope |
+| 401 Unauthorized | no valid bearer token | error envelope, `Authentication is required.` |
+| 404 Not Found | you have no project with this id | error envelope |
 | 409 Conflict | the diagram has validation errors, more than 2^53 − 1 scenarios, or more than 1000 scenarios (`The diagram has more than 1000 scenarios; request them one by one.`) | error envelope |
 
 ```json
@@ -242,7 +250,8 @@ request the scenarios one by one with [Get one scenario](#get-one-scenario) (ind
 **Example**
 
 ```bash
-curl http://localhost:5212/api/projects/{projectId}/scenarios
+curl http://localhost:5212/api/projects/{projectId}/scenarios \
+  -H "Authorization: Bearer <accessToken>"
 ```
 
 ---
@@ -273,7 +282,8 @@ and names the scenario that reaches each limit. Works for any number of scenario
 |---|---|---|
 | 200 OK | computed | `ApiResponse<ResourceLimitsDTO>` |
 | 400 Bad Request | invalid `basis` | error envelope |
-| 404 Not Found | no project with this id | error envelope |
+| 401 Unauthorized | no valid bearer token | error envelope, `Authentication is required.` |
+| 404 Not Found | you have no project with this id | error envelope |
 | 409 Conflict | the diagram has validation errors | error envelope |
 
 `ResourceLimitsDTO`
@@ -334,5 +344,6 @@ and names the scenario that reaches each limit. Works for any number of scenario
 **Example**
 
 ```bash
-curl "http://localhost:5212/api/projects/{projectId}/resource-limits?basis=Pessimistic"
+curl "http://localhost:5212/api/projects/{projectId}/resource-limits?basis=Pessimistic" \
+  -H "Authorization: Bearer <accessToken>"
 ```

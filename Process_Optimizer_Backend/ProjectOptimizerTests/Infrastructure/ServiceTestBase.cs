@@ -26,17 +26,24 @@ namespace ProjectOptimizerTests.Infrastructure
 			DbContext = _database.CreateDbContext();
 			UnitOfWork = new UnitOfWork(
 				DbContext,
+				new UserRepository(DbContext),
 				new ProjectRepository(DbContext),
 				new DiagramRepository(DbContext));
+			Owner = TestDataBuilder.NewUser("owner@test.local");
+			DbContext.Users.Add(Owner);
+			DbContext.SaveChanges();
+			CurrentUser = new TestCurrentUserService { UserId = Owner.Id };
 			Analysis = AnalysisTestComponents.Create();
-			ProjectAccessGuard = new ProjectAccessGuard(UnitOfWork);
+			ProjectAccessGuard = new ProjectAccessGuard(UnitOfWork, CurrentUser);
 			DiagramResolver = new DiagramResolver(UnitOfWork, ProjectAccessGuard);
 			ScenarioCatalog = new ScenarioCatalog(DiagramResolver, Analysis.Analyzer);
-			TestData = new TestDataBuilder(DbContext, FixedNow.UtcDateTime, Analysis.DiagramFactory);
+			TestData = new TestDataBuilder(DbContext, FixedNow.UtcDateTime, Analysis.DiagramFactory, Owner.Id);
 		}
 
 		protected ProjectOptimizerDbContext DbContext { get; }
 		protected IUnitOfWork UnitOfWork { get; }
+		protected User Owner { get; }
+		protected TestCurrentUserService CurrentUser { get; }
 		protected FakeTimeProvider TimeProvider { get; } = new(FixedNow);
 		protected AnalysisTestComponents Analysis { get; }
 		protected IProjectAccessGuard ProjectAccessGuard { get; }

@@ -1,3 +1,4 @@
+using Mapster;
 using ProjectOptimizerAPI.Lib.Exceptions;
 using ProjectOptimizerAPI.Lib.Helper;
 using ProjectOptimizerAPI.Lib.Interface;
@@ -13,7 +14,8 @@ namespace ProjectOptimizerAPI.Lib.Service
 		private const string FallbackFileName = "diagram";
 		private const char FileNameReplacement = '_';
 
-		private static readonly HashSet<char> ForbiddenFileNameChars = [.. Path.GetInvalidFileNameChars(), '"', ';'];
+		// Fixed set instead of Path.GetInvalidFileNameChars(), which only lists '/' and NUL on Linux.
+		private const string ForbiddenFileNameChars = @"\/:*?""<>|;";
 
 		public async Task<DiagramDTO> GetDiagramAsync(Guid projectId)
 		{
@@ -49,8 +51,7 @@ namespace ProjectOptimizerAPI.Lib.Service
 			diagramFactory.Apply(diagram, bpmnXml, now);
 			project.UpdatedAt = now;
 			await unitOfWork.SaveChangesAsync();
-
-			return EnsureFound(await unitOfWork.DiagramRepository.FindDtoAsync(project.Id));
+			return diagram.Adapt<DiagramDTO>();
 		}
 
 		private static TDiagram EnsureFound<TDiagram>(TDiagram? diagram) where TDiagram : class =>
@@ -58,7 +59,7 @@ namespace ProjectOptimizerAPI.Lib.Service
 
 		private static string CreateFileName(string projectName)
 		{
-			var sanitized = new string(projectName.Trim().Select(character => ForbiddenFileNameChars.Contains(character) ? FileNameReplacement : character).ToArray());
+			var sanitized = new string(projectName.Trim().Select(character => char.IsControl(character) || ForbiddenFileNameChars.Contains(character) ? FileNameReplacement : character).ToArray());
 			return (sanitized.Length == 0 ? FallbackFileName : sanitized) + FileExtension;
 		}
 	}

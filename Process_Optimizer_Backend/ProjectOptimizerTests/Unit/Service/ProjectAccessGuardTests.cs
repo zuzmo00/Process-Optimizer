@@ -28,5 +28,33 @@ namespace ProjectOptimizerTests.Unit.Service
 			Assert.Equal("Launch", loaded.Name);
 			Assert.Equal(EntityState.Unchanged, DbContext.Entry(loaded).State);
 		}
+
+		[Fact]
+		public async Task GetProjectAsync_ProjectOfAnotherUser_ThrowsTheSameNotFound()
+		{
+			var otherUser = await TestData.AddUserAsync();
+			var project = await TestData.AddProjectAsync("Theirs", ownerId: otherUser.Id);
+
+			var exception = await Assert.ThrowsAsync<NotFoundException>(() => ProjectAccessGuard.GetProjectAsync(project.Id));
+
+			Assert.Equal($"Project with id '{project.Id}' was not found.", exception.Message);
+		}
+
+		[Fact]
+		public async Task EnsureExistsAsync_ProjectOfAnotherUser_ThrowsNotFound()
+		{
+			var otherUser = await TestData.AddUserAsync();
+			var project = await TestData.AddProjectAsync("Theirs", ownerId: otherUser.Id);
+
+			await Assert.ThrowsAsync<NotFoundException>(() => ProjectAccessGuard.EnsureExistsAsync(project.Id));
+		}
+
+		[Fact]
+		public async Task EnsureExistsAsync_OwnProject_Passes()
+		{
+			var project = await TestData.AddProjectAsync("Mine");
+
+			await ProjectAccessGuard.EnsureExistsAsync(project.Id);
+		}
 	}
 }

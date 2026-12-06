@@ -188,6 +188,12 @@ namespace ProjectOptimizerAPI.Lib.Analysis
 					.ThenBy(arc => arc.FlowId, StringComparer.Ordinal)
 					.Select(arc => BuildBranch(arc.TargetIndex, join, blamedNodeId))
 					.ToList();
+				// A choice selects branches by their entry node, so two flows to the same node would be indistinguishable.
+				if (BlockKindOf(structureGraph.Nodes[split]) != EFragmentKind.Parallel
+					&& branches.DistinctBy(branch => branch.EntryNodeId, StringComparer.Ordinal).Count() != branches.Count)
+				{
+					throw new StructureViolationException(blamedNodeId);
+				}
 				parts.Add(CreateBlock(split, join, branches));
 				return join;
 			}

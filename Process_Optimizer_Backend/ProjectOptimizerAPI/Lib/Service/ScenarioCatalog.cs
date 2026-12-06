@@ -9,39 +9,19 @@ namespace ProjectOptimizerAPI.Lib.Service
 	{
 		public async Task<AnalyzedDiagram> GetOptimizableDiagramAsync(Guid projectId)
 		{
-			var analyzed = await AnalyzeAsync(projectId);
-			EnsureOptimizable(analyzed.Analysis);
-			return analyzed;
+			var diagram = await diagramResolver.ResolveAsync(projectId);
+			var analysis = diagramAnalyzer.Analyze(diagram.ContentSha256, diagram.BpmnXml);
+			return analysis.HasOptimizableStructure
+				? new AnalyzedDiagram(diagram, analysis)
+				: throw new ConflictException(ErrorMessages.DiagramHasErrors);
 		}
 
 		public async Task<IndexedDiagram> GetIndexedDiagramAsync(Guid projectId)
 		{
-			var analyzed = await GetOptimizableDiagramAsync(projectId);
-			EnsureIndexable(analyzed.Analysis);
-			return new IndexedDiagram(analyzed.Diagram, analyzed.Analysis, (long)analyzed.Analysis.ScenarioCount);
-		}
-
-		private async Task<AnalyzedDiagram> AnalyzeAsync(Guid projectId)
-		{
-			var diagram = await diagramResolver.ResolveAsync(projectId);
-			var analysis = diagramAnalyzer.Analyze(diagram.ContentSha256, diagram.BpmnXml);
-			return new AnalyzedDiagram(diagram, analysis);
-		}
-
-		private static void EnsureOptimizable(DiagramAnalysis analysis)
-		{
-			if (!analysis.HasOptimizableStructure)
-			{
-				throw new ConflictException(ErrorMessages.DiagramHasErrors);
-			}
-		}
-
-		private static void EnsureIndexable(DiagramAnalysis analysis)
-		{
-			if (!analysis.IsIndexable)
-			{
-				throw new ConflictException(ErrorMessages.TooManyScenarios);
-			}
+			var (diagram, analysis) = await GetOptimizableDiagramAsync(projectId);
+			return analysis.IsIndexable
+				? new IndexedDiagram(diagram, analysis, (long)analysis.ScenarioCount)
+				: throw new ConflictException(ErrorMessages.TooManyScenarios);
 		}
 	}
 }

@@ -15,7 +15,10 @@ validated internally and the diagram stores only the resulting `errorCount`, `wa
 (the rules are listed in [data-reference.md](../data-reference.md#diagram-validation-codes); no endpoint lists the
 individual issues). A save is rejected only when the body cannot be turned into a readable diagram at all.
 
-**Authorization:** none (phase 1).
+**Authorization:** every endpoint requires `Authorization: Bearer <accessToken>` (see [auth.md](auth.md)). Without a
+valid token the answer is **401** `Authentication is required.` with the header `WWW-Authenticate: Bearer`,
+before any other check. You only see and change **your own** projects: a project of another user answers **404**
+`Project with id '…' was not found.`, exactly like an id that does not exist.
 
 - [Get the diagram](#get-the-diagram)
 - [Save the diagram from the frontend JSON export](#save-the-diagram-from-the-frontend-json-export)
@@ -41,7 +44,8 @@ Returns the project's diagram including the BPMN XML. Load it into your editor (
 | Status | When | Body |
 |---|---|---|
 | 200 OK | found | `ApiResponse<DiagramDTO>` |
-| 404 Not Found | no project with this id | error envelope |
+| 401 Unauthorized | no valid bearer token | error envelope, `Authentication is required.` |
+| 404 Not Found | you have no project with this id | error envelope |
 
 `DiagramDTO`
 
@@ -78,7 +82,8 @@ Returns the project's diagram including the BPMN XML. Load it into your editor (
 **Example**
 
 ```bash
-curl http://localhost:5212/api/projects/{projectId}/diagram
+curl http://localhost:5212/api/projects/{projectId}/diagram \
+  -H "Authorization: Bearer <accessToken>"
 ```
 
 ---
@@ -175,14 +180,16 @@ Generated XML for this body in an `Hours` / `EUR` project (excerpt; in a `Days` 
 | Status | When | Body |
 |---|---|---|
 | 200 OK | saved (overwritten) | `ApiResponse<DiagramDTO>` with the generated `bpmnXml` |
-| 400 Bad Request | body invalid (see the rules above); an id is not a valid BPMN identifier or is used twice; a state type is not `bpmn:<Type>`; a state has more than one `nor` branch; the generated XML is larger than 2 MB or has more than 1000 flow nodes | error envelope (with `errors` for body validation) |
-| 404 Not Found | no project with this id | error envelope |
+| 400 Bad Request | body invalid (see the rules above); `states` or `branches` contains `null`; an id is not a valid BPMN identifier or is used twice; a state type is not `bpmn:<Type>`; a state has more than one `nor` branch; the generated XML is larger than 2 MB or has more than 1000 flow nodes | error envelope (with `errors` for body validation) |
+| 401 Unauthorized | no valid bearer token | error envelope, `Authentication is required.` |
+| 404 Not Found | you have no project with this id | error envelope |
 | 413 Payload Too Large | the whole request body is larger than 3 MiB | error envelope, `The request body is too large.` |
 
 **Example**
 
 ```bash
 curl -X PUT http://localhost:5212/api/projects/{projectId}/diagram/json \
+  -H "Authorization: Bearer <accessToken>" \
   -H "Content-Type: application/json" \
   -d '{"states":[{"id":"S","type":"bpmn:StartEvent"},{"id":"A","type":"bpmn:Task","time":"2h","price":"100"},{"id":"E","type":"bpmn:EndEvent"}],"branches":[{"id":"F1","source":"S","target":"A"},{"id":"F2","source":"A","target":"E"}]}'
 ```
@@ -230,7 +237,8 @@ All other diagram problems are saved and only counted in `errorCount` / `warning
 |---|---|---|
 | 200 OK | saved (overwritten) | `ApiResponse<DiagramDTO>` |
 | 400 Bad Request | body invalid (`bpmnXml` missing or empty); XML larger than 2 MB, not well-formed, contains a DTD, wrong root element, or more than 1000 flow nodes | error envelope (with `errors` for body validation) |
-| 404 Not Found | no project with this id | error envelope |
+| 401 Unauthorized | no valid bearer token | error envelope, `Authentication is required.` |
+| 404 Not Found | you have no project with this id | error envelope |
 | 413 Payload Too Large | the whole request body is larger than 3 MiB | error envelope, `The request body is too large.` |
 
 ```json
@@ -258,6 +266,7 @@ The warning in this example is `DV-10` for task `Move`, which has no `po:duratio
 
 ```bash
 curl -X PUT http://localhost:5212/api/projects/{projectId}/diagram \
+  -H "Authorization: Bearer <accessToken>" \
   -H "Content-Type: application/json" \
   -d @save-diagram.json
 ```
@@ -286,10 +295,12 @@ allowed in file names (and `"` and `;`) replaced by `_`, plus `.bpmn`; `diagram.
 | Status | When | Body |
 |---|---|---|
 | 200 OK | found | BPMN XML, header `Content-Disposition: attachment; filename="Office move.bpmn"; filename*=UTF-8''Office%20move.bpmn` |
-| 404 Not Found | no project with this id | error envelope (JSON) |
+| 401 Unauthorized | no valid bearer token | error envelope, `Authentication is required.` |
+| 404 Not Found | you have no project with this id | error envelope (JSON) |
 
 **Example**
 
 ```bash
-curl -OJ http://localhost:5212/api/projects/{projectId}/diagram/file
+curl -OJ http://localhost:5212/api/projects/{projectId}/diagram/file \
+  -H "Authorization: Bearer <accessToken>"
 ```

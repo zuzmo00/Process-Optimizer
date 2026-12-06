@@ -10,7 +10,7 @@ namespace ProjectOptimizerTests.Unit.Service
 {
 	public sealed class ProjectServiceTests : ServiceTestBase
 	{
-		private ProjectService CreateService() => new(UnitOfWork, ProjectAccessGuard, Analysis.DiagramFactory, TimeProvider);
+		private ProjectService CreateService() => new(UnitOfWork, ProjectAccessGuard, CurrentUser, Analysis.DiagramFactory, TimeProvider);
 
 		private static ProjectCreateDTO CreateRequest(string name, string? description = null, ETimeUnit? timeUnit = null, string? currency = null) =>
 			new() { Name = name, Description = description, TimeUnit = timeUnit, Currency = currency };
@@ -268,6 +268,83 @@ namespace ProjectOptimizerTests.Unit.Service
 		public async Task DeleteProjectAsync_UnknownId_ThrowsNotFound()
 		{
 			await Assert.ThrowsAsync<NotFoundException>(() => CreateService().DeleteProjectAsync(Guid.NewGuid()));
+		}
+
+		[Fact]
+		public async Task CreateProjectAsync_ValidRequest_IsOwnedByTheCurrentUser()
+		{
+			var project = await CreateService().CreateProjectAsync(CreateRequest("Launch"));
+
+			Assert.Equal(Owner.Id, (await LoadProjectAsync(project.Id)).OwnerId);
+		}
+
+		[Fact]
+		public async Task CreateProjectAsync_NameUsedByAnotherUser_Succeeds()
+		{
+			var otherUser = await TestData.AddUserAsync();
+			await TestData.AddProjectAsync("Launch", ownerId: otherUser.Id);
+
+			var project = await CreateService().CreateProjectAsync(CreateRequest("LAUNCH"));
+
+			Assert.Equal("LAUNCH", project.Name);
+		}
+
+		[Fact]
+		public async Task ListProjectsAsync_ProjectsOfAnotherUser_AreNotListed()
+		{
+			var otherUser = await TestData.AddUserAsync();
+			await TestData.AddProjectAsync("Theirs", ownerId: otherUser.Id);
+			await TestData.AddProjectAsync("Mine");
+
+			var result = await CreateService().ListProjectsAsync();
+
+			Assert.Equal(["Mine"], NamesOf(result));
+		}
+
+		[Fact]
+		public async Task GetProjectAsync_ProjectOfAnotherUser_ThrowsNotFound()
+		{
+			var otherUser = await TestData.AddUserAsync();
+			var project = await TestData.AddProjectAsync("Theirs", ownerId: otherUser.Id);
+
+			var exception = await Assert.ThrowsAsync<NotFoundException>(() => CreateService().GetProjectAsync(project.Id));
+
+			Assert.Equal($"Project with id '{project.Id}' was not found.", exception.Message);
+		}
+
+		[Fact]
+		public async Task UpdateProjectAsync_ProjectOfAnotherUser_ThrowsNotFoundAndChangesNothing()
+		{
+			var otherUser = await TestData.AddUserAsync();
+			var project = await TestData.AddProjectAsync("Theirs", ownerId: otherUser.Id);
+
+			await Assert.ThrowsAsync<NotFoundException>(() => CreateService().UpdateProjectAsync(project.Id, UpdateRequest("Mine now")));
+
+			Assert.Equal("Theirs", (await LoadProjectAsync(project.Id)).Name);
+		}
+
+		[Fact]
+		public async Task DeleteProjectAsync_ProjectOfAnotherUser_ThrowsNotFoundAndKeepsIt()
+		{
+			var otherUser = await TestData.AddUserAsync();
+			var project = await TestData.AddProjectAsync("Theirs", ownerId: otherUser.Id);
+
+			await Assert.ThrowsAsync<NotFoundException>(() => CreateService().DeleteProjectAsync(project.Id));
+
+			Assert.True(await DbContext.Projects.AnyAsync(stored => stored.Id == project.Id));
+		}
+
+		[Fact]
+		public async Task DeletingTheOwner_CascadesToProjectsAndDiagrams()
+		{
+			var otherUser = await TestData.AddUserAsync();
+			var project = await TestData.AddProjectAsync("Theirs", ownerId: otherUser.Id);
+
+			DbContext.Users.Remove(otherUser);
+			await DbContext.SaveChangesAsync();
+
+			Assert.False(await DbContext.Projects.AnyAsync(stored => stored.Id == project.Id));
+			Assert.False(await DbContext.Diagrams.AnyAsync(diagram => diagram.ProjectId == project.Id));
 		}
 	}
 }

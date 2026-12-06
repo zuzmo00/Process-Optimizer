@@ -12,6 +12,7 @@ namespace ProjectOptimizerAPI
 			builder.Services
 				.AddApiControllers()
 				.AddDatabase(builder.Configuration)
+				.AddJwtAuthentication(builder.Configuration)
 				.AddMappings()
 				.AddApiDocumentation()
 				.AddCorsPolicy(builder.Configuration)
@@ -24,6 +25,7 @@ namespace ProjectOptimizerAPI
 			app.UseApiDocumentation();
 			app.UseHttpsRedirection();
 			app.UseCors(Lib.Collection.ServiceCollection.CorsPolicyName);
+			app.UseAuthentication();
 			app.UseAuthorization();
 			app.MapControllers();
 

@@ -1,24 +1,73 @@
 # Services
 
-All services are in `ProjectOptimizerAPI/Lib/Service` and registered as **scoped** in `AddLocalServices()`. They
-return DTOs, throw `ApiException` subclasses for rule violations, and commit at most once per call through
+All services are in `ProjectOptimizerAPI/Lib/Service` and registered as **scoped** in `AddLocalServices()`
+(`JwtTokenService` and `IPasswordHasher<User>` are singletons). They return DTOs, throw `ApiException` subclasses for rule violations, and commit at most once per call through
 `IUnitOfWork`. The analysis components they use are singletons and are described in
 [Analysis engine components](#analysis-engine-components) at the end of this file.
 
 Messages quoted below are copied from the code.
 
+## Authentication
+
+[authentication.md](authentication.md) describes the whole flow; this section lists the classes.
+
+### CurrentUserService
+
+`Lib/Service/CurrentUserService.cs` · implements `ICurrentUserService` · depends on `IHttpContextAccessor` · scoped.
+
+| Member | Purpose | Rules / errors |
+|---|---|---|
+| `Guid UserId` | Parses the `sub` claim (`JwtRegisteredClaimNames.Sub`) of `HttpContext.User`. Claim names are not remapped (`MapInboundClaims = false`). | 401 `"Authentication is required."` (`UnauthorizedException`) when there is no context, no `sub` claim or no valid `Guid` |
+
+It is the only class that reads the caller's identity. Every other class asks it for the user id. Service tests
+replace it with `TestCurrentUserService`.
+
+### JwtTokenService
+
+`Lib/Service/JwtTokenService.cs` · implements `ITokenService` · depends on `IOptions<JwtOptions>`, `TimeProvider` ·
+singleton.
+
+| Member | Purpose | Rules / errors |
+|---|---|---|
+| `CreateToken(User user)` | Writes an HS256 JWT with `JsonWebTokenHandler`: claims `sub` = id, `email`, `name` = display name; `iss`, `aud` from the options; `iat` = `nbf` = now; `exp` = now + `ExpirationMinutes`. Returns `LoginResultDTO { AccessToken, TokenType = "Bearer", ExpiresAt, User = user.Adapt<UserDTO>() }`. | – |
+| `static CreateSigningKey(string signingKey)` | `SymmetricSecurityKey` over the UTF-8 bytes; also used by the validation parameters in `AddJwtAuthentication`. | – |
+| `const Algorithm` | `SecurityAlgorithms.HmacSha256`; also the only entry of `ValidAlgorithms`. | – |
+
+### AuthService
+
+`Lib/Service/AuthService.cs` · implements `IAuthService` · depends on `IUnitOfWork`, `IPasswordHasher<User>`,
+`ITokenService`, `ICurrentUserService`, `TimeProvider`, `ILogger<AuthService>`.
+
+| Method | Purpose | Rules / errors |
+|---|---|---|
+| `RegisterAsync(RegisterDTO request)` | 1. Trims the display name (`EnsureDisplayName`). 2. Normalises the e-mail (`EmailNormalizer.Normalize`: trim + lower-case invariant). 3. Checks that it is free. 4. Creates the `User` (`Id = Guid.NewGuid()`, `CreatedAt = now`) and sets `PasswordHash = passwordHasher.HashPassword(user, password)`. 5. Commits with `SaveChangesOrConflictAsync(ErrorMessages.EmailTaken)`. 6. Logs `Registered the user {UserId}.` 7. Returns `user.Adapt<UserDTO>()`. | 400 `"The display name must be 2 to 100 characters long."` (VAL-03) · 409 `"An account with this e-mail address already exists."` (BR-01), from the guard or from `IX_Users_Email` |
+| `LoginAsync(LoginDTO request)` | 1. Normalises the e-mail and loads the **tracked** user with `UserRepository.FindByEmailAsync`. 2. Verifies the password with `passwordHasher.VerifyHashedPassword`; for an unknown e-mail, `RejectWithEqualCost` hashes the password once against the static dummy `UnknownUser` instead, so both failures cost the same PBKDF2 time and the response time does not reveal which e-mails are registered. 3. On failure logs a warning with the SHA-256 of the normalised e-mail only (NFR-01). 4. On `SuccessRehashNeeded` hashes the password again and saves (BR-22). 5. Returns `tokenService.CreateToken(user)`. | 401 `"Invalid e-mail or password."` for an unknown e-mail **and** for a wrong password (BR-02) |
+| `GetCurrentUserAsync()` | `UserRepository.GetRequiredAsync<UserDTO>(currentUserService.UserId)`. | 401 (no usable `sub`) · 404 `"User with id '<id>' was not found."` |
+
+Private guards and helpers:
+
+- `EnsureDisplayName(displayName)` → `InvalidRequestException(ErrorMessages.DisplayNameTooShort)` when the trimmed
+  value is shorter than `FieldLimits.DisplayNameMinLength` (2). The `[StringLength]` on the DTO checks the raw value.
+- `EnsureEmailIsAvailableAsync(email)` → `ConflictException(ErrorMessages.EmailTaken)`.
+- `RejectWithEqualCost(password)` → hashes against `UnknownUser` and returns `PasswordVerificationResult.Failed`.
+
+The password hasher is `PasswordHasher<User>` with `IterationCount = 210 000` (set in `AddJwtAuthentication`).
+
 ## Shared helpers
 
 ### ProjectAccessGuard
 
-`Lib/Service/ProjectAccessGuard.cs` · implements `IProjectAccessGuard` · depends on `IUnitOfWork`.
+`Lib/Service/ProjectAccessGuard.cs` · implements `IProjectAccessGuard` · depends on `IUnitOfWork`,
+`ICurrentUserService`.
 
-All project-scoped work goes through this class. In phase 2, the ownership check will be added here.
+All project-scoped work goes through this class, and it is where ownership is enforced (BR-03). Both methods look up
+the project by its id **and** the current user's id in one query. A project of another user gives exactly the same
+404 as an unknown id, so other users' project ids cannot be discovered.
 
 | Method | Purpose | Rules / errors |
 |---|---|---|
-| `GetProjectAsync(Guid projectId)` | Loads the **tracked** `Project` with `ProjectRepository.GetRequiredAsync(projectId)`. | 404 `"Project with id '<id>' was not found."` (IR-01) |
-| `EnsureExistsAsync(Guid projectId)` | Checks existence with `ProjectRepository.ExistsAsync` without loading the row. | 404 `"Project with id '<id>' was not found."` (IR-01) |
+| `GetProjectAsync(Guid projectId)` | Loads the **tracked** `Project` with `ProjectRepository.FindOwnedAsync(projectId, currentUserService.UserId)`. | 404 `"Project with id '<id>' was not found."` (`NotFoundException.For<Project>`, IR-01, BR-03) |
+| `EnsureExistsAsync(Guid projectId)` | Checks with `ProjectRepository.IsOwnedAsync(projectId, currentUserService.UserId)` without loading the row. | 404 `"Project with id '<id>' was not found."` (IR-01, BR-03) |
 
 ### DiagramResolver
 
@@ -26,7 +75,7 @@ All project-scoped work goes through this class. In phase 2, the ownership check
 
 | Method | Purpose | Rules / errors |
 |---|---|---|
-| `ResolveAsync(Guid projectId)` | Gets the project through the guard and loads its diagram with `DiagramRepository.FindAsync`. Returns `ResolvedDiagram(ProjectContext(projectId, timeUnit, currency), bpmnXml, contentSha256)`. | 404 unknown project · 404 `"The project has no diagram."` |
+| `ResolveAsync(Guid projectId)` | Gets the project through the guard and loads its diagram with `DiagramRepository.FindAsync`. Returns `ResolvedDiagram(ProjectContext(projectId, timeUnit, currency), bpmnXml, contentSha256)`. | 404 unknown or not owned project · 404 `"The project has no diagram."` |
 
 Every project is created with a diagram, so the second 404 only guards against inconsistent data.
 
@@ -38,33 +87,30 @@ This class owns BR-11 and BR-12, so `ScenarioService` never repeats those checks
 
 | Method | Purpose | Rules / errors |
 |---|---|---|
-| `GetOptimizableDiagramAsync(Guid projectId)` | `AnalyzeAsync`, then `EnsureOptimizable`. Returns `AnalyzedDiagram`. | 404 project · 409 `"The diagram has errors and cannot be analysed."` (BR-11) |
-| `GetIndexedDiagramAsync(Guid projectId)` | `GetOptimizableDiagramAsync`, then `EnsureIndexable`. Returns `IndexedDiagram` with a `long` count. | + 409 `"The diagram has too many scenarios to index."` (BR-12) |
+| `GetOptimizableDiagramAsync(Guid projectId)` | Resolves the diagram, runs the cached `diagramAnalyzer.Analyze(sha256, xml)` and requires `HasOptimizableStructure`. Returns `AnalyzedDiagram`. | 404 project · 409 `"The diagram has errors and cannot be analysed."` (BR-11) |
+| `GetIndexedDiagramAsync(Guid projectId)` | `GetOptimizableDiagramAsync`, then requires `IsIndexable` (count ≤ 9 007 199 254 740 991). Returns `IndexedDiagram` with a `long` count. | + 409 `"The diagram has too many scenarios to index."` (BR-12) |
 
-Private helpers and guards:
-
-- `AnalyzeAsync(projectId)` resolves the diagram and runs `diagramAnalyzer.Analyze(sha256, xml)`, which is cached.
-  It is not part of `IScenarioCatalog`. Besides the 404s from the resolver, the parser could throw 400 for stored XML
-  that can no longer be parsed (this cannot happen for diagrams saved through the API).
-- `EnsureOptimizable` (`HasOptimizableStructure`), `EnsureIndexable` (`IsIndexable`: count ≤
-  9 007 199 254 740 991).
+Besides the 404s from the resolver, the parser could throw 400 for stored XML that can no longer be parsed (this
+cannot happen for diagrams saved through the API).
 
 ## ProjectService
 
 `Lib/Service/ProjectService.cs` · implements `IProjectService` · depends on `IUnitOfWork`, `IProjectAccessGuard`,
-`IDiagramFactory`, `TimeProvider`.
+`ICurrentUserService`, `IDiagramFactory`, `TimeProvider`.
 
 | Method | Purpose | Rules / errors |
 |---|---|---|
-| `ListProjectsAsync()` | Delegates to `ProjectRepository.ListAsync()`, which returns every project as `ProjectListItemDTO`, ordered by `UpdatedAt` descending, then `Id`. | – |
-| `GetProjectAsync(Guid id)` | Projects the project to `ProjectDetailsDTO` (including the diagram summary). | 404 |
-| `CreateProjectAsync(ProjectCreateDTO request)` | 1. Trims the name. 2. Checks that the normalised name is free. 3. Creates the project with `ProjectFactory.Create` (time unit default `Days`, currency default `EUR`, `CreatedAt = UpdatedAt = now`). 4. Sets `project.Diagram = diagramFactory.Create(project.Id, DefaultDiagram.Xml, project.CreatedAt)` (BR-05). 5. Commits with `SaveChangesOrConflictAsync`. 6. Returns the details. | 409 `"A project with this name already exists."` (BR-04), from the guard or from the unique index |
-| `UpdateProjectAsync(Guid id, ProjectUpdateDTO request)` | 1. Loads the tracked project (404). 2. Trims and normalises the name. 3. Checks the name, excluding the project itself, so a rename to another casing is allowed. 4. Replaces `Name`, `NormalizedName`, `Description` (`null` clears it), `TimeUnit`, `Currency`. 5. Sets `UpdatedAt = now` (BR-15). 6. Commits. The diagram is not touched, so diagram numbers are not converted (BR-23). | 404 · 409 (BR-04) |
-| `DeleteProjectAsync(Guid id)` | Loads the project, removes it and saves. The database cascades the deletion to the diagram (BR-16). | 404 |
+| `ListProjectsAsync()` | Delegates to `ProjectRepository.ListAsync(currentUserService.UserId)`, which returns the caller's projects as `ProjectListItemDTO`, ordered by `UpdatedAt` descending, then `Id`. | – |
+| `GetProjectAsync(Guid id)` | Checks the project through `projectAccessGuard.EnsureExistsAsync(id)` first, then projects it to `ProjectDetailsDTO` (including the diagram summary). | 404 (unknown or not owned) |
+| `CreateProjectAsync(ProjectCreateDTO request)` | 1. Trims the name. 2. Checks that the normalised name is free among the caller's projects. 3. Creates the project with `ProjectFactory.Create` (time unit default `Days`, currency default `EUR`, `CreatedAt = UpdatedAt = now`). 4. Sets `project.OwnerId = currentUserService.UserId`. 5. Sets `project.Diagram = diagramFactory.Create(project.Id, DefaultDiagram.Xml, project.CreatedAt)` (BR-05). 6. Commits with `SaveChangesOrConflictAsync`. 7. Returns the details. | 409 `"A project with this name already exists."` (BR-04, per owner), from the guard or from the unique index |
+| `UpdateProjectAsync(Guid id, ProjectUpdateDTO request)` | 1. Loads the tracked project through `projectAccessGuard.GetProjectAsync` (404). 2. Trims and normalises the name. 3. Checks the name among the caller's projects, excluding the project itself, so a rename to another casing is allowed. 4. Replaces `Name`, `NormalizedName`, `Description` (`null` clears it), `TimeUnit`, `Currency`. 5. Sets `UpdatedAt = now` (BR-15). 6. Commits. The diagram is not touched, so diagram numbers are not converted (BR-23). | 404 · 409 (BR-04) |
+| `DeleteProjectAsync(Guid id)` | Loads the project through the guard, removes it and saves. The database cascades the deletion to the diagram (BR-16). | 404 |
 
 Private guards and helpers:
 
-- `EnsureNameIsAvailableAsync(normalizedName, excludedProjectId)` → `ConflictException(NameTakenMessage)`.
+- `EnsureNameIsAvailableAsync(normalizedName, excludedProjectId)` →
+  `ProjectRepository.IsNameTakenAsync(currentUserService.UserId, normalizedName, excludedProjectId)` →
+  `ConflictException(NameTakenMessage)`. Another user's project with the same name does not conflict.
 - `GetDetailsAsync(id)` → `ProjectRepository.GetRequiredAsync<ProjectDetailsDTO>(id)`.
 
 ## DiagramService
@@ -73,11 +119,12 @@ Private guards and helpers:
 `IDiagramFactory`, `IProcessJsonConverter`, `TimeProvider`.
 
 Each project has exactly one diagram. Saving overwrites it in place; there is no history, no base-version check and
-no optimistic concurrency (the last save wins).
+no optimistic concurrency (the last save wins). Every method starts at `IProjectAccessGuard`, so "404 project" below
+also covers a project of another user.
 
 | Method | Purpose | Rules / errors |
 |---|---|---|
-| `GetDiagramAsync(Guid projectId)` | Checks that the project exists, then projects its diagram to `DiagramDTO` (with the XML). | 404 project · 404 `"The project has no diagram."` |
+| `GetDiagramAsync(Guid projectId)` | Checks that the project exists and is the caller's (`EnsureExistsAsync`), then projects its diagram to `DiagramDTO` (with the XML). | 404 project · 404 `"The project has no diagram."` |
 | `SaveDiagramAsync(Guid projectId, DiagramSaveDTO request)` | Loads the tracked project (404), then `OverwriteAsync(project, request.BpmnXml)`. Semantic issues never block the save (BR-09). | 404 · 400 (BR-08, BR-17) |
 | `SaveJsonDiagramAsync(Guid projectId, ProcessDiagram request)` | 1. Loads the tracked project (404). 2. `processJsonConverter.ToBpmnXml(request, project.TimeUnit, project.Currency)` builds the XML; structural problems (invalid or duplicate ids, bad type, two default branches) throw 400. 3. `OverwriteAsync(project, xml)`. | 404 · 400 (conversion, BR-08, BR-17) |
 | `GetDiagramFileAsync(Guid projectId)` | Loads the project and its diagram. Returns `DiagramFileDTO { FileName = CreateFileName(project.Name), Content = xml }`. | 404 |
@@ -87,17 +134,18 @@ Private guards and helpers:
 - `OverwriteAsync(project, bpmnXml)` 1. loads the **tracked** diagram with `DiagramRepository.FindAsync` (404 if
   missing), 2. calls `diagramFactory.Apply(diagram, xml, now)`, which parses and analyses the XML before changing any
   field (hard rejections throw 400 and leave the entity untouched), 3. sets `project.UpdatedAt = now` (BR-15),
-  4. commits with `SaveChangesAsync()`, and 5. returns the saved diagram through `FindDtoAsync`.
+  4. commits with `SaveChangesAsync()`, and 5. maps the saved entity to `DiagramDTO` with `Adapt` (no second query).
 - `EnsureFound<TDiagram>(diagram)` → `NotFoundException(ErrorMessages.DiagramNotFound)`.
-- `CreateFileName(projectName)` trims the name and replaces every character from `Path.GetInvalidFileNameChars()`,
-  `"` and `;` with `_`. It falls back to `diagram` when the result is empty, and appends `.bpmn`.
+- `CreateFileName(projectName)` trims the name and replaces control characters and `\ / : * ? " < > | ;` with `_`
+  (a fixed set, so the result is the same on Windows and Linux). It falls back to `diagram` when the result is empty, and appends `.bpmn`.
 
 ## ScenarioService
 
 `Lib/Service/ScenarioService.cs` · implements `IScenarioService` · depends on `IScenarioCatalog`, `IDiagramAnalyzer`,
 `IScenarioBuilder`, `IResourceLimitCalculator`.
 
-All methods work on the project's current diagram.
+All methods work on the project's current diagram. They reach it through `ScenarioCatalog` → `DiagramResolver` →
+`ProjectAccessGuard`, so ownership is checked without any code in this class.
 
 | Method | Purpose | Rules / errors |
 |---|---|---|
@@ -110,6 +158,16 @@ Private guards and helpers:
 
 - `BuildScenario(indexed, index)` → `diagramAnalyzer.GetScenario` (cached) + `scenarioBuilder.ToDto`.
 - `EnsureScenarioExists(indexed, index)` throws `NotFoundException(ErrorMessages.ScenarioNotFound)`.
+
+## OptimizationService
+
+`Lib/Service/OptimizationService.cs` · implements `IOptimizationService` · depends on `IScenarioCatalog`,
+`IDiagramAnalyzer`, `IDependencyMatrixBuilder`, `IScenarioBuilder`, `IProcessOptimizer`, `IProcessJsonConverter`.
+
+| Method | Purpose | Rules / errors |
+|---|---|---|
+| `GetMatrixAsync(Guid projectId)` | Gets the optimizable diagram, takes the cached matrix from `diagramAnalyzer.GetMatrix` and returns `dependencyMatrixBuilder.ToDto(matrix, context)`. | 404 · 409 (BR-11) |
+| `OptimizeAsync(Guid projectId, OptimizationQueryDTO query)` | Gets the indexed diagram, calls `diagramAnalyzer.Optimize(analysis, objective)` (cached), exports the scenario with `OptimizedProcessExporter.Export`, converts that to BPMN XML with `processJsonConverter.ToBpmnXml`, and returns an `OptimizationResultDTO` whose `scenario` is `scenarioBuilder.ToDto(...)`. The totals come from the scenario's exact decimal CPM, not from the solver's doubles. | 400 (objective missing) · 404 · 409 (BR-11) · 409 (BR-12) · 409 `"The optimizer could not find an optimal plan within the time limit."` (`ErrorMessages.OptimizationNotSolved`) |
 
 ## Analysis engine components
 
@@ -129,6 +187,10 @@ flowchart TD
     CPM --> SC[(ScenarioComputation<br/>cached by hash + index)]
     DA --> RL[ResourceLimitCalculator.Calculate<br/>DP over the tree]
     DA --> F[DiagramFactory.Create / Apply<br/>summary + planned limits on save]
+    DA --> M[DependencyMatrixBuilder.Build<br/>DependencyMatrix, cached by hash]
+    M --> O[ProcessOptimizer.Optimize<br/>MILP, SCIP: gateway choices]
+    O --> R[ScenarioIndexer.Rank<br/>choices to scenario index]
+    R --> B
 ```
 
 ### Limits (`AnalysisLimits`)
@@ -243,6 +305,8 @@ tree of `StructureFragment` records:
    - `ExclusiveGateway` or `EventBasedGateway` split → `ExclusiveGateway` join.
    - `InclusiveGateway` split → `InclusiveGateway` join.
    - Parallel or implicit split → `ParallelGateway`, a non-gateway node, or the virtual sink.
+   An exclusive or inclusive split must not have two branches with the same entry node (for example two flows
+   straight to the join), because a choice selects its branches by entry node.
 4. Any violation gives one DV-12 issue and no tree.
 
 The tree has these properties:
@@ -369,6 +433,8 @@ For the worked example (`ProjectOptimizerTests/Fixtures/worked-example.bpmn`) th
 |---|---|
 | `Analyze(contentSha256, bpmnXml)` | Parse + validate, cached per hash. Returns a `DiagramAnalysis`. |
 | `GetScenario(analysis, index)` | `Unrank` + `Build`, cached per hash and index. Throws `InvalidOperationException` when there is no structure or the index is out of range; services check both beforehand. |
+| `GetMatrix(analysis)` | `DependencyMatrixBuilder.Build(graph)`, cached per hash. |
+| `Optimize(analysis, objective)` | `ProcessOptimizer.Optimize(GetMatrix(analysis), objective)` → `ScenarioIndexer.Rank` → `GetScenario`, cached per hash and objective. Requires an indexable structure (checked by the service). |
 
 ### Caching
 
@@ -376,11 +442,74 @@ All entries live in the single `IMemoryCache` (`SizeLimit = 200 000`). Each entr
 
 | Key | Value | Size | Sliding expiration |
 |---|---|---|---|
-| `scn-index:{ContentSha256}` | `DiagramAnalysis` | max(1, node count) | 30 min |
+| `analysis:{ContentSha256}` | `DiagramAnalysis` | max(1, node count) | 30 min |
 | `scn:{ContentSha256}:1:{index}` | `ScenarioComputation` | max(1, activity count) | 10 min |
+| `mx:{ContentSha256}` | `DependencyMatrix` | max(1, node count) | 30 min |
+| `opt:{ContentSha256}:1:{objective}` | `ScenarioComputation` of the optimal scenario | max(1, activity count) | 10 min |
 
 Project-specific fields are added after the cache, so identical XML in different projects shares the
 entries. Overwriting a diagram changes its hash; the old entries are no longer looked up and expire.
+
+### DependencyMatrixBuilder
+
+`Build(ProcessGraph graph)` sorts the nodes with `TopologicalOrder.Sort` (starts first, ends last, ties by BPMN id)
+and fills an `n × n` 0/1 matrix: `Cells[i][j] = 1` for a sequence flow `i → j` (duplicates collapsed through
+`NodeNetwork`), `Cells[i][i] = 1` when node `i` is parallelizable. Because of the order, every off-diagonal mark is
+above the diagonal. `DependencyMatrix.Successors(i)` / `Predecessors(j)` read a row / column.
+`ToDto(matrix, context)` adds the `convention` and `diagonalMeaning` texts and the `duration`, `cost` and
+`parallelizable` vectors. For the worked example it yields exactly the Full matrix of spec §2.9.
+
+### ProcessOptimizer
+
+`Optimize(DependencyMatrix matrix, EOptimizationObjective objective)` builds a mixed-integer linear program from the
+matrix alone and solves it with `Solver.CreateSolver("SCIP")` (Google OR-Tools). `SolverName` is `"SCIP"`.
+
+| Variable | Domain | Meaning |
+|---|---|---|
+| `x_i` | binary | node `i` runs in the chosen scenario |
+| `y_ij` | binary, one per matrix mark | the token flows along `i → j` |
+| `s_i` | `[0, U_i]` | start time; `U_i` = longest path to `i` with every node running |
+| `T` | `[0, max(U_i + d_i)]` | makespan |
+
+Constraints:
+
+| Rule | Constraint |
+|---|---|
+| Start events run | `x_i = 1` for every node without predecessors |
+| A node runs iff a token arrives | `x_j ≥ y_ij` for each incoming edge, `x_j ≤ Σ y_ij` |
+| Exclusive / event-based split (≥ 2 out) | `Σ y_ij = x_i`, `y_ij ≤ x_i` |
+| Inclusive split (≥ 2 out) | `Σ y_ij ≥ x_i`, `y_ij ≤ x_i` |
+| Every other node | `y_ij = x_i` |
+| Precedence on every edge | `s_j ≥ s_i + d_i·x_i` |
+| Makespan on every sink | `T ≥ s_i + d_i·x_i` |
+
+There is no big-M. A node that does not run has effective duration 0 and only passes its predecessor's start time
+on. In a well-structured diagram such a node always lies inside an unchosen branch of a choice block, and a chosen
+branch of the same block finishes no earlier than the split, so the pass-through never delays the join. Minimal
+`T` is exactly the CPM makespan of the chosen scenario, and `Cost = Σ c_i·x_i`. (An earlier big-M version timed out
+on a 77-node chain of 15 three-way XOR blocks; this one solves it in about 0.5 s.)
+
+The solve is **lexicographic**: stage 1 minimises the objective (`T` for `Time`, `Cost` for `Cost`) and gives `p*`;
+stage 2 adds `objective ≤ p* + 1e-6·max(1, |p*|)` and minimises the other value. Each stage has a 10 s limit
+(`AnalysisLimits.OptimizationTimeLimitSeconds`); any status other than `OPTIMAL` throws
+`ConflictException(ErrorMessages.OptimizationNotSolved)`. The result is the list of `ScenarioChoice`s: for each running
+choice split, the targets whose edge carries a token. Like the CPM, the optimizer ignores `parallelizable`.
+
+### ScenarioIndexer.Rank
+
+`Rank(root, choices)` is the inverse of `Unrank`: it walks the structure tree, finds the chosen branch positions
+of every choice fragment by matching `ChosenTargetIds` with the branches' `EntryNodeId`, and composes the index with
+the same mixed-radix rules (`FragmentChoices.OffsetOf` + sub-indexes, last part least significant). It throws
+`InvalidOperationException` when a reached choice gateway has no chosen branch. Tests assert
+`Rank(Unrank(i)) = i` for every scenario.
+
+### OptimizedProcessExporter
+
+Static helper. `Export(graph, computation)` turns the scenario's `ElementIds` and `SequenceFlowIds` into a
+`ProcessDiagram` in the frontend's format: `type` is `bpmn:` + the PascalCase element name, `time`/`price` are the
+invariant numbers (empty when the attribute was missing), `Depends_on`/`Connects_to` come from the scenario's
+flows, and the branch `type` follows the frontend exporter (`nor` for a default flow, `xor`/`or`/`and` after an
+exclusive or event-based / inclusive / parallel gateway, `sequence` otherwise).
 
 ### ProcessJsonConverter
 

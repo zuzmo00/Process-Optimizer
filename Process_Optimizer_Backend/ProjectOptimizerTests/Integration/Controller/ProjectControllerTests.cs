@@ -10,7 +10,7 @@ namespace ProjectOptimizerTests.Integration.Controller
 	{
 		private const string ProjectsUrl = "/api/projects";
 
-		private readonly HttpClient _client = factory.CreateClient();
+		private readonly HttpClient _client = factory.CreateAuthenticatedClient();
 
 		private static string UniqueName() => $"Project {Guid.NewGuid():N}";
 

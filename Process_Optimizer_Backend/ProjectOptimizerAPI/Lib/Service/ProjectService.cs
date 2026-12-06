@@ -6,13 +6,17 @@ using ProjectOptimizerLib.DTO;
 
 namespace ProjectOptimizerAPI.Lib.Service
 {
-	public sealed class ProjectService(IUnitOfWork unitOfWork, IProjectAccessGuard projectAccessGuard, IDiagramFactory diagramFactory, TimeProvider timeProvider) : IProjectService
+	public sealed class ProjectService(IUnitOfWork unitOfWork, IProjectAccessGuard projectAccessGuard, ICurrentUserService currentUserService, IDiagramFactory diagramFactory, TimeProvider timeProvider) : IProjectService
 	{
 		private const string NameTakenMessage = "A project with this name already exists.";
 
-		public Task<List<ProjectListItemDTO>> ListProjectsAsync() => unitOfWork.ProjectRepository.ListAsync();
+		public Task<List<ProjectListItemDTO>> ListProjectsAsync() => unitOfWork.ProjectRepository.ListAsync(currentUserService.UserId);
 
-		public Task<ProjectDetailsDTO> GetProjectAsync(Guid id) => GetDetailsAsync(id);
+		public async Task<ProjectDetailsDTO> GetProjectAsync(Guid id)
+		{
+			await projectAccessGuard.EnsureExistsAsync(id);
+			return await GetDetailsAsync(id);
+		}
 
 		public async Task<ProjectDetailsDTO> CreateProjectAsync(ProjectCreateDTO request)
 		{
@@ -20,6 +24,7 @@ namespace ProjectOptimizerAPI.Lib.Service
 			await EnsureNameIsAvailableAsync(NameNormalizer.Normalize(name), null);
 
 			var project = ProjectFactory.Create(name, request.Description, request.TimeUnit ?? ProjectFactory.DefaultTimeUnit, request.Currency ?? ProjectFactory.DefaultCurrency, timeProvider.UtcNow());
+			project.OwnerId = currentUserService.UserId;
 			project.Diagram = diagramFactory.Create(project.Id, DefaultDiagram.Xml, project.CreatedAt);
 			unitOfWork.ProjectRepository.Add(project);
 			await unitOfWork.SaveChangesOrConflictAsync(NameTakenMessage);
@@ -52,7 +57,7 @@ namespace ProjectOptimizerAPI.Lib.Service
 
 		private async Task EnsureNameIsAvailableAsync(string normalizedName, Guid? excludedProjectId)
 		{
-			if (await unitOfWork.ProjectRepository.IsNameTakenAsync(normalizedName, excludedProjectId))
+			if (await unitOfWork.ProjectRepository.IsNameTakenAsync(currentUserService.UserId, normalizedName, excludedProjectId))
 			{
 				throw new ConflictException(NameTakenMessage);
 			}

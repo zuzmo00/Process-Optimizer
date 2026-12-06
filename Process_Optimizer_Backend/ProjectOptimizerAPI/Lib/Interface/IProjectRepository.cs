@@ -5,7 +5,9 @@ namespace ProjectOptimizerAPI.Lib.Interface
 {
 	public interface IProjectRepository : IRepository<Project>
 	{
-		Task<List<ProjectListItemDTO>> ListAsync();
-		Task<bool> IsNameTakenAsync(string normalizedName, Guid? excludedProjectId);
+		Task<List<ProjectListItemDTO>> ListAsync(Guid ownerId);
+		Task<Project?> FindOwnedAsync(Guid id, Guid ownerId);
+		Task<bool> IsOwnedAsync(Guid id, Guid ownerId);
+		Task<bool> IsNameTakenAsync(Guid ownerId, string normalizedName, Guid? excludedProjectId);
 	}
 }

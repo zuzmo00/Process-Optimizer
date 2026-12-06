@@ -22,6 +22,7 @@ namespace ProjectOptimizerAPI.Lib.Analysis
 		private const string ProcessId = "Process_1";
 		private const string DiagramId = "BPMNDiagram_1";
 		private const string PlaneId = "BPMNPlane_1";
+		private const string NullEntryMessage = "The states and branches must not contain null entries.";
 
 		private static readonly XNamespace ModelNamespace = BpmnNamespaces.Model;
 		private static readonly XNamespace DiNamespace = BpmnNamespaces.Di;
@@ -40,6 +41,11 @@ namespace ProjectOptimizerAPI.Lib.Analysis
 		public string ToBpmnXml(ProcessDiagram diagram, ETimeUnit timeUnit, string currency)
 		{
 			var (states, branches) = (diagram.States, diagram.Branches);
+			if (states.Contains(null!) || branches.Contains(null!))
+			{
+				throw new InvalidRequestException(NullEntryMessage);
+			}
+
 			var ids = states.Select(state => state.Id).Concat(branches.Select(branch => branch.Id)).ToList();
 			EnsureValidIds(ids);
 			EnsureValidTypes(states);

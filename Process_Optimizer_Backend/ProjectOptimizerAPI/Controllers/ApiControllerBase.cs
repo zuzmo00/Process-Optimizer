@@ -1,9 +1,11 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using ProjectOptimizerAPI.Lib.Helper;
 
 namespace ProjectOptimizerAPI.Controllers
 {
 	[ApiController]
+	[Authorize]
 	[Produces("application/json")]
 	public abstract class ApiControllerBase : ControllerBase
 	{

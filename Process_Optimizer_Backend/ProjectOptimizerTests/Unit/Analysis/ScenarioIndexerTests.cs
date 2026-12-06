@@ -177,6 +177,41 @@ namespace ProjectOptimizerTests.Unit.Analysis
 			Assert.Equal("G=B+a+b", key);
 		}
 
+		[Fact]
+		public void Rank_WorkedExampleChoiceOfF_ReturnsOne()
+		{
+			var root = StructureOf(BpmnFixtures.WorkedExample);
+
+			var index = _indexer.Rank(root, [Choice("G3", EFlowNodeKind.ExclusiveGateway, "F")]);
+
+			Assert.Equal(1, index);
+		}
+
+		[Fact]
+		public void Rank_ChoiceMissingForReachedGateway_Throws()
+		{
+			var root = StructureOf(BpmnFixtures.WorkedExample);
+
+			Assert.Throws<InvalidOperationException>(() => _indexer.Rank(root, []));
+		}
+
+		[Theory]
+		[InlineData(1)]
+		[InlineData(7)]
+		[InlineData(23)]
+		[InlineData(42)]
+		public void Rank_EveryUnrankedScenario_ReturnsItsIndex(int seed)
+		{
+			var diagrams = new[] { BpmnFixtures.InclusiveSplitDiagram(), NestedExclusiveDiagram(), EventBasedSplitDiagram(), RandomDiagramGenerator.Generate(seed) };
+			foreach (var root in diagrams.Select(StructureOf).Where(root => root.Count <= 2000))
+			{
+				for (var index = 0L; index < (long)root.Count; index++)
+				{
+					Assert.Equal(index, _indexer.Rank(root, _indexer.Unrank(root, index).Choices));
+				}
+			}
+		}
+
 		private StructureFragment StructureOf(string bpmnXml)
 		{
 			var graph = _components.Parser.Parse(bpmnXml);

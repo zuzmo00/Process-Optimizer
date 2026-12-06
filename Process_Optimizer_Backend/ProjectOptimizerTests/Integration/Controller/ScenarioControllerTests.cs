@@ -8,7 +8,7 @@ namespace ProjectOptimizerTests.Integration.Controller
 {
 	public sealed class ScenarioControllerTests(ApiWebApplicationFactory factory) : IClassFixture<ApiWebApplicationFactory>
 	{
-		private readonly HttpClient _client = factory.CreateClient();
+		private readonly HttpClient _client = factory.CreateAuthenticatedClient();
 
 		[Fact]
 		public async Task GetScenarioCount_WorkedExample_ReturnsTwo()

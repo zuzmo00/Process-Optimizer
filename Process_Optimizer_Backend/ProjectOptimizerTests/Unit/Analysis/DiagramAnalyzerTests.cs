@@ -36,7 +36,7 @@ namespace ProjectOptimizerTests.Unit.Analysis
 
 			var analysis = _components.Analyzer.Analyze(sha, xml);
 
-			Assert.True(_components.Cache.TryGetValue($"scn-index:{sha}", out DiagramAnalysis? cached));
+			Assert.True(_components.Cache.TryGetValue($"analysis:{sha}", out DiagramAnalysis? cached));
 			Assert.Same(analysis, cached);
 		}
 
@@ -86,7 +86,7 @@ namespace ProjectOptimizerTests.Unit.Analysis
 
 			Assert.Throws<InvalidRequestException>(() => _components.Analyzer.Analyze(sha, MalformedXml));
 
-			Assert.False(_components.Cache.TryGetValue($"scn-index:{sha}", out _));
+			Assert.False(_components.Cache.TryGetValue($"analysis:{sha}", out _));
 		}
 
 		[Fact]

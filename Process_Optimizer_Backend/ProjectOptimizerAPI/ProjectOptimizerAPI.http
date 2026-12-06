@@ -1,11 +1,37 @@
 @ProjectOptimizerAPI_HostAddress = http://localhost:5212
+@token = paste-the-accessToken-from-the-login-response
 @projectId = 00000000-0000-0000-0000-000000000000
 
-# Typical flow: create a project, copy its id into @projectId, save the frontend's JSON export
-# (it overwrites the project's diagram), then read its scenarios and resource limits.
+# Typical flow: register once, log in and copy data.accessToken into @token, create a project and copy its id
+# into @projectId, save the frontend's JSON export (it overwrites the project's diagram), then read its
+# scenarios and resource limits. Every /api/projects request needs the token; projects are private to their owner.
+
+### Register (password: 15 to 128 characters)
+POST {{ProjectOptimizerAPI_HostAddress}}/api/auth/register
+Content-Type: application/json
+
+{
+  "displayName": "Alice Planner",
+  "email": "alice@example.com",
+  "password": "correct horse battery staple"
+}
+
+### Log in (the token is valid for 60 minutes)
+POST {{ProjectOptimizerAPI_HostAddress}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "alice@example.com",
+  "password": "correct horse battery staple"
+}
+
+### Who am I
+GET {{ProjectOptimizerAPI_HostAddress}}/api/auth/me
+Authorization: Bearer {{token}}
 
 ### Create project (starts with the default diagram)
 POST {{ProjectOptimizerAPI_HostAddress}}/api/projects
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 {
@@ -17,12 +43,15 @@ Content-Type: application/json
 
 ### List projects
 GET {{ProjectOptimizerAPI_HostAddress}}/api/projects
+Authorization: Bearer {{token}}
 
 ### Get project
 GET {{ProjectOptimizerAPI_HostAddress}}/api/projects/{{projectId}}
+Authorization: Bearer {{token}}
 
 ### Update project
 PUT {{ProjectOptimizerAPI_HostAddress}}/api/projects/{{projectId}}
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 {
@@ -34,6 +63,7 @@ Content-Type: application/json
 
 ### Save the frontend's JSON export (overwrites the diagram)
 PUT {{ProjectOptimizerAPI_HostAddress}}/api/projects/{{projectId}}/diagram/json
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 {
@@ -57,24 +87,43 @@ Content-Type: application/json
 
 ### Get diagram
 GET {{ProjectOptimizerAPI_HostAddress}}/api/projects/{{projectId}}/diagram
+Authorization: Bearer {{token}}
 
 ### Download the diagram as a .bpmn file
 GET {{ProjectOptimizerAPI_HostAddress}}/api/projects/{{projectId}}/diagram/file
+Authorization: Bearer {{token}}
 
 ### Scenario count
 GET {{ProjectOptimizerAPI_HostAddress}}/api/projects/{{projectId}}/scenario-count
+Authorization: Bearer {{token}}
 
 ### Get all scenarios
 GET {{ProjectOptimizerAPI_HostAddress}}/api/projects/{{projectId}}/scenarios
+Authorization: Bearer {{token}}
 
 ### Get one scenario by index (0 … count-1)
 GET {{ProjectOptimizerAPI_HostAddress}}/api/projects/{{projectId}}/scenarios/1
+Authorization: Bearer {{token}}
 
 ### Resource limits
 GET {{ProjectOptimizerAPI_HostAddress}}/api/projects/{{projectId}}/resource-limits?basis=Planned
+Authorization: Bearer {{token}}
+
+### Dependency matrix (which node depends on which, with duration and cost vectors)
+GET {{ProjectOptimizerAPI_HostAddress}}/api/projects/{{projectId}}/matrix
+Authorization: Bearer {{token}}
+
+### Optimize for time (fastest plan; ties broken by cost)
+GET {{ProjectOptimizerAPI_HostAddress}}/api/projects/{{projectId}}/optimization?objective=Time
+Authorization: Bearer {{token}}
+
+### Optimize for cost (cheapest plan; ties broken by duration)
+GET {{ProjectOptimizerAPI_HostAddress}}/api/projects/{{projectId}}/optimization?objective=Cost
+Authorization: Bearer {{token}}
 
 ### Overwrite the diagram with a BPMN XML instead
 PUT {{ProjectOptimizerAPI_HostAddress}}/api/projects/{{projectId}}/diagram
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 {
@@ -83,3 +132,4 @@ Content-Type: application/json
 
 ### Delete project
 DELETE {{ProjectOptimizerAPI_HostAddress}}/api/projects/{{projectId}}
+Authorization: Bearer {{token}}

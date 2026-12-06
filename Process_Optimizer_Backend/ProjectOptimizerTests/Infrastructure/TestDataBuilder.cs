@@ -8,16 +8,34 @@ using ProjectOptimizerLib.Model;
 
 namespace ProjectOptimizerTests.Infrastructure
 {
-	public sealed class TestDataBuilder(ProjectOptimizerDbContext dbContext, DateTime now, IDiagramFactory diagramFactory)
+	public sealed class TestDataBuilder(ProjectOptimizerDbContext dbContext, DateTime now, IDiagramFactory diagramFactory, Guid defaultOwnerId)
 	{
 		private const string DefaultCurrency = "EUR";
 
-		public async Task<Project> AddProjectAsync(string? name = null, string? bpmnXml = null, ETimeUnit timeUnit = ETimeUnit.Days, string currency = DefaultCurrency)
+		public static User NewUser(string? email = null) => new()
+		{
+			Id = Guid.NewGuid(),
+			DisplayName = "Test user",
+			Email = email ?? $"user-{Guid.NewGuid():N}@test.local",
+			PasswordHash = "not-a-real-hash",
+			CreatedAt = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+		};
+
+		public async Task<User> AddUserAsync(string? email = null)
+		{
+			var user = NewUser(email);
+			dbContext.Users.Add(user);
+			await dbContext.SaveChangesAsync();
+			return user;
+		}
+
+		public async Task<Project> AddProjectAsync(string? name = null, string? bpmnXml = null, ETimeUnit timeUnit = ETimeUnit.Days, string currency = DefaultCurrency, Guid? ownerId = null)
 		{
 			var projectName = name ?? $"Project {Guid.NewGuid():N}";
 			var project = new Project
 			{
 				Id = Guid.NewGuid(),
+				OwnerId = ownerId ?? defaultOwnerId,
 				Name = projectName,
 				NormalizedName = NameNormalizer.Normalize(projectName),
 				TimeUnit = timeUnit,

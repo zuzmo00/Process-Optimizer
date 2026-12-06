@@ -8,12 +8,14 @@ namespace ProjectOptimizerAPI.Lib.Collection
 {
 	public sealed class UnitOfWork(
 		ProjectOptimizerDbContext dbContext,
+		IUserRepository userRepository,
 		IProjectRepository projectRepository,
 		IDiagramRepository diagramRepository) : IUnitOfWork
 	{
 		private const int SqliteConstraintUnique = 2067;
 		private const int SqliteConstraintPrimaryKey = 1555;
 
+		public IUserRepository UserRepository { get; } = userRepository;
 		public IProjectRepository ProjectRepository { get; } = projectRepository;
 		public IDiagramRepository DiagramRepository { get; } = diagramRepository;
 

@@ -79,8 +79,11 @@ same 409.
 
 1. Add `Lib/Interface/IMilestoneService.cs` and `Lib/Service/MilestoneService.cs`.
 2. Inject `IUnitOfWork`, `IProjectAccessGuard` and `TimeProvider`.
-3. Start every method with `projectAccessGuard.GetProjectAsync` or `EnsureExistsAsync` (404 for an unknown
-   project; phase 2 adds ownership there).
+3. Start every method with `projectAccessGuard.GetProjectAsync` or `EnsureExistsAsync`. The guard already enforces
+   ownership: it answers 404 for an unknown project **and** for another user's project, so the feature needs no
+   ownership code of its own. Never load a project or its milestones by id without going through the guard first.
+   A query that does not start from a project id must filter by `ICurrentUserService.UserId` itself, as
+   `ProjectRepository.ListAsync(ownerId)` does. Never take an owner or user id from the request body.
 4. Throw `InvalidRequestException`, `NotFoundException` (`NotFoundException.For<Milestone>(id)`) or
    `ConflictException` from private `Ensure…` guards. Keep messages in `const` fields or in `ErrorMessages` when they
    are shared.
@@ -104,23 +107,30 @@ singletons in `AddAnalysisComponents()`.
 ## 10. Controller
 
 Add `Controllers/MilestoneController.cs : ApiControllerBase` with
-`[Route("api/projects/{projectId:guid}/milestones")]` and one injected `IMilestoneService`. Each action:
+`[Route("api/projects/{projectId:guid}/milestones")]` and one injected `IMilestoneService`. The `[Authorize]` on
+`ApiControllerBase` already requires a token; do not add `[AllowAnonymous]`. Each action:
 
 - Uses `[FromBody]` or `[FromQuery]` DTOs and returns `Success(...)`, `Created(nameof(Get…), routeValues, dto)` or
   `NoContent()`.
 - Has a `<summary>`, a `<param>` per parameter, `<returns>`, and one `<response code="…">` per status.
-- Has a matching `[ProducesResponseType(typeof(ApiResponse<…>) / typeof(ApiResponse), StatusCodes.…)]` per status.
+- Has a matching `[ProducesResponseType(typeof(ApiResponse<…>) / typeof(ApiResponse), StatusCodes.…)]` per status,
+  including `Status401Unauthorized` with `<response code="401">No valid bearer token was sent.</response>` and
+  `Status404NotFound` with `<response code="404">You have no project with the given identifier.</response>`.
 
 Do not put logic, `try/catch` or `ModelState.IsValid` checks in the controller.
 
 ## 11. Tests
 
-- **Service tests** go in `Unit/Service/MilestoneServiceTests.cs : ServiceTestBase`. Add a helper to
-  `TestDataBuilder` if you need pre-existing rows. Cover every guard (404 / 400 / 409) and every rule, including "persists
-  nothing" on failure.
+- **Service tests** go in `Unit/Service/MilestoneServiceTests.cs : ServiceTestBase`. `TestData.AddProjectAsync()`
+  creates a project of the default `Owner`, who is also the `CurrentUser`. Add a helper to `TestDataBuilder` if you
+  need pre-existing rows. Cover every guard (404 / 400 / 409) and every rule, including "persists nothing" on
+  failure, and a project of another user (`TestData.AddUserAsync()` + `AddProjectAsync(…, ownerId: other.Id)`) → 404.
 - **Integration tests** go in `Integration/Controller/MilestoneControllerTests.cs` with
-  `IClassFixture<ApiWebApplicationFactory>`. Cover the success status, envelope, `Location`, the formal 400 with
-  `AssertValidationErrorAsync(field)`, and the 404 / 409 envelopes with `AssertApiErrorAsync`.
+  `IClassFixture<ApiWebApplicationFactory>`, and use `factory.CreateAuthenticatedClient()` (a fresh user with a real
+  token) for the client. Cover the success status, envelope, `Location`, the formal 400 with
+  `AssertValidationErrorAsync(field)`, and the 404 / 409 envelopes with `AssertApiErrorAsync`. Add the new routes to
+  the `ProjectEndpoints` data of `OwnershipTests`, so the 401 without a token and the 404 for another user's
+  project are tested too.
 - Run `dotnet test ProjectOptimizer.sln`. Never weaken or delete existing tests.
 
 ## Changing the frontend JSON format

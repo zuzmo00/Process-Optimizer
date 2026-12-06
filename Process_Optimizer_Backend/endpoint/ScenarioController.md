@@ -3,6 +3,10 @@
 Scenarios of the project's current diagram: one per combination of exclusive/inclusive gateway choices. Get the count,
 then fetch them one by one (`/scenarios/{index}`, `0 … count-1`) or all at once. A diagram with errors → `409`.
 
+Every request needs `Authorization: Bearer <accessToken>` ([AuthController](AuthController.md)); without a valid
+token → `401` "Authentication is required." (checked first). Only your own projects: another user's project → `404`,
+same as an unknown id.
+
 Examples below use this diagram: `Start → Split (xor) → Cheap (2d, 100 EUR) | Fast (1d, 300 EUR) → Join → End`.
 
 ## Count
@@ -47,7 +51,7 @@ GET /api/projects/{projectId}/scenarios/{index}
 }
 ```
 
-Errors: `404` index ≥ count.
+Errors: `401` · `404` unknown project or index ≥ count.
 
 ## Get all
 

@@ -159,7 +159,7 @@ namespace ProjectOptimizerTests.Unit.Analysis
 
 			var diagram = Create(xml);
 
-			Assert.True(_components.Cache.TryGetValue($"scn-index:{diagram.ContentSha256}", out DiagramAnalysis? cached));
+			Assert.True(_components.Cache.TryGetValue($"analysis:{diagram.ContentSha256}", out DiagramAnalysis? cached));
 			Assert.NotNull(cached);
 		}
 

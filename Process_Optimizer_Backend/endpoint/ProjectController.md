@@ -1,6 +1,11 @@
 # ProjectController
 
-Projects. A new project starts with a default diagram (a lone start event, so not yet optimizable).
+Projects. A new project starts with a default diagram (a lone start event, so not yet optimizable) and belongs to
+the user who created it.
+
+Every request needs `Authorization: Bearer <accessToken>` ([AuthController](AuthController.md)); without a valid
+token → `401` "Authentication is required." (checked first). Only your own projects: another user's project → `404`,
+same as an unknown id.
 
 ## List projects
 
@@ -8,7 +13,7 @@ Projects. A new project starts with a default diagram (a lone start event, so no
 GET /api/projects
 ```
 
-Most recently updated first.
+Your projects only, most recently updated first.
 
 ```json
 [
@@ -37,7 +42,7 @@ Content-Type: application/json
 
 | Field | Rule |
 |---|---|
-| `name` | required, ≤ 100, unique (case-insensitive) |
+| `name` | required, ≤ 100, unique among your projects (case-insensitive) |
 | `description` | optional, ≤ 1000 |
 | `timeUnit` | `Minutes` \| `Hours` \| `Days` \| `Weeks`, default `Days` |
 | `currency` | 3 upper-case letters (ISO 4217), default `EUR` |
@@ -66,7 +71,7 @@ Content-Type: application/json
 }
 ```
 
-Errors: `400` invalid body · `409` name taken.
+Errors: `400` invalid body · `401` · `409` you already have a project with this name.
 
 ## Get project
 
@@ -74,7 +79,7 @@ Errors: `400` invalid body · `409` name taken.
 GET /api/projects/{id}
 ```
 
-→ same shape as the create response. Errors: `404`.
+→ same shape as the create response. Errors: `401` · `404`.
 
 ## Update project
 
@@ -87,7 +92,7 @@ Content-Type: application/json
 
 All four fields are sent; `name`, `timeUnit` and `currency` are required. Stored diagram numbers are not converted.
 
-→ `204`. Errors: `400` · `404` · `409` name taken.
+→ `204`. Errors: `400` · `401` · `404` · `409` another of your projects has this name.
 
 ## Delete project
 
@@ -95,4 +100,4 @@ All four fields are sent; `name`, `timeUnit` and `currency` are required. Stored
 DELETE /api/projects/{id}
 ```
 
-Deletes its diagram too. → `204`. Errors: `404`.
+Deletes its diagram too. → `204`. Errors: `401` · `404`.

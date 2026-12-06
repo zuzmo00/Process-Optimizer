@@ -11,7 +11,7 @@ namespace ProjectOptimizerTests.Integration.Controller
 	{
 		private const string JsonContentType = "application/json";
 
-		private readonly HttpClient _client = factory.CreateClient();
+		private readonly HttpClient _client = factory.CreateAuthenticatedClient();
 
 		[Fact]
 		public async Task SaveJsonDiagram_FrontendExport_ReturnsOkWithDiagram()
@@ -97,6 +97,18 @@ namespace ProjectOptimizerTests.Integration.Controller
 			var response = await _client.PutAsJsonAsync(JsonDiagramUrl(Guid.NewGuid()), JsonRequest(ProcessJsonFixtures.SampleStates(), ProcessJsonFixtures.SampleBranches()));
 
 			await response.AssertApiErrorAsync(HttpStatusCode.NotFound);
+		}
+
+		[Theory]
+		[InlineData("""{ "states": [null], "branches": [] }""")]
+		[InlineData("""{ "states": [], "branches": [null] }""")]
+		public async Task SaveJsonDiagram_NullEntry_ReturnsBadRequestEnvelope(string json)
+		{
+			var project = await _client.CreateProjectAsync();
+
+			var response = await _client.PutAsync(JsonDiagramUrl(project.Id), new StringContent(json, Encoding.UTF8, JsonContentType));
+
+			await response.AssertApiErrorAsync(HttpStatusCode.BadRequest);
 		}
 
 		private static string JsonDiagramUrl(Guid projectId) => $"/api/projects/{projectId}/diagram/json";

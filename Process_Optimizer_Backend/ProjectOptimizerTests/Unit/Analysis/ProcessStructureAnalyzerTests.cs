@@ -49,6 +49,24 @@ namespace ProjectOptimizerTests.Unit.Analysis
 			Assert.Equal(["E", "F"], exclusive.Children.Select(branch => branch.EntryNodeId));
 		}
 
+		[Theory]
+		[InlineData(EFlowNodeKind.ExclusiveGateway)]
+		[InlineData(EFlowNodeKind.InclusiveGateway)]
+		public void Analyze_ChoiceWithTwoFlowsToTheSameNode_ReportsNotWellStructured(EFlowNodeKind kind)
+		{
+			var graph = _parser.Parse(new BpmnDiagramBuilder()
+				.StartEvent("S").Gateway("Split", kind).Gateway("Join", kind).EndEvent("End")
+				.Flow("F1", "S", "Split").Flow("F2", "Split", "Join").Flow("F3", "Split", "Join").Flow("F4", "Join", "End")
+				.Build());
+
+			var result = _analyzer.Analyze(graph);
+
+			Assert.Null(result.Root);
+			var issue = Assert.Single(result.Issues);
+			Assert.Equal(DiagramIssueCodes.NotWellStructured, issue.Code);
+			Assert.Equal("Split", issue.BpmnElementId);
+		}
+
 		[Fact]
 		public void Analyze_WorkedExample_CountsTwoScenarios()
 		{

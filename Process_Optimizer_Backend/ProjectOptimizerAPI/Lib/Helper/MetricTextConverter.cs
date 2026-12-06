@@ -46,7 +46,12 @@ namespace ProjectOptimizerAPI.Lib.Helper
 			["£"] = "GBP"
 		}.ToFrozenDictionary(StringComparer.Ordinal);
 
-		public static string? ToDuration(string? text, ETimeUnit timeUnit)
+		public static string? ToDuration(string? text, ETimeUnit timeUnit) => ConvertMetric(text, trimmed => TryConvertDuration(trimmed, timeUnit));
+
+		public static string? ToCost(string? text, string currency) => ConvertMetric(text, trimmed => TryConvertCost(trimmed, currency));
+
+		/// <summary>Returns null for blank text, plain numbers unchanged, the converted value if possible, otherwise the trimmed text.</summary>
+		private static string? ConvertMetric(string? text, Func<string, string?> tryConvert)
 		{
 			if (string.IsNullOrWhiteSpace(text))
 			{
@@ -54,40 +59,15 @@ namespace ProjectOptimizerAPI.Lib.Helper
 			}
 
 			var trimmed = text.Trim();
-			if (IsPlainNumber(trimmed))
-			{
-				return trimmed;
-			}
-
-			return TryConvertDuration(trimmed, timeUnit, out var converted) ? converted : trimmed;
+			return decimal.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out _) ? trimmed : tryConvert(trimmed) ?? trimmed;
 		}
 
-		public static string? ToCost(string? text, string currency)
+		private static string? TryConvertDuration(string text, ETimeUnit timeUnit)
 		{
-			if (string.IsNullOrWhiteSpace(text))
-			{
-				return null;
-			}
-
-			var trimmed = text.Trim();
-			if (IsPlainNumber(trimmed))
-			{
-				return trimmed;
-			}
-
-			return TryConvertCost(trimmed, currency, out var converted) ? converted : trimmed;
-		}
-
-		private static bool IsPlainNumber(string text) =>
-			decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out _);
-
-		private static bool TryConvertDuration(string text, ETimeUnit timeUnit, out string converted)
-		{
-			converted = text;
 			var match = DurationPattern().Match(text);
 			if (!match.Success)
 			{
-				return false;
+				return null;
 			}
 
 			var values = match.Groups["value"].Captures;
@@ -97,34 +77,24 @@ namespace ProjectOptimizerAPI.Lib.Helper
 			{
 				if (!TimeUnitsBySuffix.TryGetValue(units[position].Value, out var unit))
 				{
-					return false;
+					return null;
 				}
 
 				totalMinutes += ParseInvariant(values[position].Value) * MinutesPerUnit[unit];
 			}
 
-			converted = Format(totalMinutes / MinutesPerUnit[timeUnit]);
-			return true;
+			return Format(totalMinutes / MinutesPerUnit[timeUnit]);
 		}
 
-		private static bool TryConvertCost(string text, string currency, out string converted)
+		private static string? TryConvertCost(string text, string currency)
 		{
-			converted = text;
 			var match = CostPattern().Match(text);
-			if (!match.Success)
-			{
-				return false;
-			}
-
 			var prefix = match.Groups["prefix"].Value;
 			var suffix = match.Groups["suffix"].Value;
-			if (prefix.Length > 0 == suffix.Length > 0 || !string.Equals(CurrencyCodeOf(prefix + suffix), currency, StringComparison.Ordinal))
-			{
-				return false;
-			}
-
-			converted = Format(ParseInvariant(match.Groups["value"].Value));
-			return true;
+			var hasSingleMarker = (prefix.Length > 0) != (suffix.Length > 0);
+			return match.Success && hasSingleMarker && CurrencyCodeOf(prefix + suffix) == currency
+				? Format(ParseInvariant(match.Groups["value"].Value))
+				: null;
 		}
 
 		private static string CurrencyCodeOf(string marker) =>

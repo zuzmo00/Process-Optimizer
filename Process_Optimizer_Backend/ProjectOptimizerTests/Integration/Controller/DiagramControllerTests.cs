@@ -16,7 +16,7 @@ namespace ProjectOptimizerTests.Integration.Controller
 		private const string XmlContentType = "application/xml";
 		private const string AttachmentDisposition = "attachment";
 
-		private readonly HttpClient _client = factory.CreateClient();
+		private readonly HttpClient _client = factory.CreateAuthenticatedClient();
 
 		[Fact]
 		public async Task GetDiagram_NewProject_ReturnsDefaultXml()

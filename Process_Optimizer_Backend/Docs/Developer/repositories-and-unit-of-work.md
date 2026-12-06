@@ -10,23 +10,37 @@ use repositories directly; they go through `IUnitOfWork`.
 
 | Member | Behaviour |
 |---|---|
-| `protected DbContext` | The injected context |
-| `protected Entities` | `DbContext.Set<TEntity>()` |
-| `FindAsync(Guid id)` | **Tracked** `FirstOrDefaultAsync` on the shadow-accessed `Id` (`EF.Property<Guid>(entity, "Id")`); `null` if missing |
-| `GetRequiredAsync(Guid id)` | `FindAsync`, or throws `NotFoundException.For<TEntity>(id)` → `"<Entity> with id '<id>' was not found."` |
-| `ExistsAsync(Guid id)` | `AnyAsync` by id |
-| `GetRequiredAsync<TDto>(Guid id)` | `AsNoTracking()` + `Where(id)` + `ProjectToType<TDto>()` + `FirstOrDefaultAsync`, or `NotFoundException.For<TEntity>(id)` |
+| `protected Entities` | `dbContext.Set<TEntity>()` |
+| `GetRequiredAsync<TDto>(Guid id)` | `AsNoTracking()` + `Where(EF.Property<Guid>(entity, "Id") == id)` + `ProjectToType<TDto>()` + `FirstOrDefaultAsync`, or throws `NotFoundException.For<TEntity>(id)` → `"<Entity> with id '<id>' was not found."` |
 | `Add(TEntity entity)` | Stages an insert |
 | `Remove(TEntity entity)` | Stages a delete |
 
-## ProjectRepository
+## UserRepository
 
-`Lib/Repository/ProjectRepository.cs` · implements `IProjectRepository`.
+`Lib/Repository/UserRepository.cs` · `sealed` · implements `IUserRepository` · derives from `Repository<User>`.
 
 | Method | Query |
 |---|---|
-| `ListAsync()` | No-tracking, `OrderByDescending(UpdatedAt).ThenBy(Id)`, `ProjectToType<ProjectListItemDTO>()`; returns every project as `List<ProjectListItemDTO>` (no paging, search or sort options) |
-| `IsNameTakenAsync(string normalizedName, Guid? excludedProjectId)` | `AnyAsync(NormalizedName == normalizedName && Id != excludedProjectId)` |
+| `FindByEmailAsync(string normalizedEmail)` | **Tracked** `FirstOrDefaultAsync(Email == normalizedEmail)`; `null` if missing. Tracked because a login may rehash the password (BR-22) |
+| `IsEmailTakenAsync(string normalizedEmail)` | `AnyAsync(Email == normalizedEmail)` |
+
+The inherited `GetRequiredAsync<UserDTO>(id)` serves `GET /api/auth/me`, and `Add` stages a registration. The caller
+always passes the e-mail already normalised by `EmailNormalizer` (trimmed, lower-case), which is also how it is stored.
+
+## ProjectRepository
+
+`Lib/Repository/ProjectRepository.cs` · `sealed` · implements `IProjectRepository`.
+
+Every method takes the owner's id, so no query can return or match another user's project. The inherited
+`GetRequiredAsync<TDto>(id)` does not check ownership; services only call `GetRequiredAsync<ProjectDetailsDTO>(id)`
+after `ProjectAccessGuard` has checked the project.
+
+| Method | Query |
+|---|---|
+| `ListAsync(Guid ownerId)` | No-tracking, `Where(OwnerId == ownerId)`, `OrderByDescending(UpdatedAt).ThenBy(Id)`, `ProjectToType<ProjectListItemDTO>()`; returns the owner's projects as `List<ProjectListItemDTO>` (no paging, search or sort options) |
+| `FindOwnedAsync(Guid id, Guid ownerId)` | **Tracked** `FirstOrDefaultAsync(Id == id && OwnerId == ownerId)`; `null` for an unknown id and for another user's project alike. Used by `ProjectAccessGuard.GetProjectAsync` |
+| `IsOwnedAsync(Guid id, Guid ownerId)` | `AnyAsync(Id == id && OwnerId == ownerId)`. Used by `ProjectAccessGuard.EnsureExistsAsync` |
+| `IsNameTakenAsync(Guid ownerId, string normalizedName, Guid? excludedProjectId)` | `AnyAsync(OwnerId == ownerId && NormalizedName == normalizedName && Id != excludedProjectId)` |
 
 ## DiagramRepository
 
@@ -43,11 +57,11 @@ no `Add`/`Remove`.
 ## Unit of work
 
 `Lib/Collection/UnitOfWork.cs` · `sealed` · implements `IUnitOfWork` · constructor takes the DbContext,
-`IProjectRepository` and `IDiagramRepository`.
+`IUserRepository`, `IProjectRepository` and `IDiagramRepository`.
 
 | Member | Behaviour |
 |---|---|
-| `ProjectRepository`, `DiagramRepository` | The scoped repositories |
+| `UserRepository`, `ProjectRepository`, `DiagramRepository` | The scoped repositories |
 | `SaveChangesAsync()` | `dbContext.SaveChangesAsync()` |
 | `SaveChangesOrConflictAsync(string conflictMessage)` | Saves; a `DbUpdateException` whose inner `SqliteException` has extended error code 2067 (`SQLITE_CONSTRAINT_UNIQUE`) or 1555 (`SQLITE_CONSTRAINT_PRIMARYKEY`) becomes `ConflictException(conflictMessage)` |
 
@@ -56,18 +70,21 @@ no `Add`/`Remove`.
 Each service method makes at most **one** `SaveChanges` call, so every write use case is a single implicit SQLite
 transaction:
 
-- **Project creation** inserts the project and its diagram together.
+- **Registration** inserts one user row.
+- **Login** writes only when the password hash needs an upgrade (BR-22).
+- **Project creation** inserts the project (with its `OwnerId`) and its diagram together.
 - **Diagram save** updates the `Diagrams` row in place and `Projects.UpdatedAt` together. There is no concurrency
   check: of two simultaneous saves, the last one wins.
 - **Project deletion** deletes one project row; SQLite cascades to its diagram.
 
 ### Guard plus index safety net
 
-The uniqueness rule is checked twice:
+Each uniqueness rule is checked twice:
 
 | Rule | Guard (normal path) | Unique index (concurrent path) | Message |
 |---|---|---|---|
-| BR-04 project name | `ProjectService.EnsureNameIsAvailableAsync` | `IX_Projects_NormalizedName` | `A project with this name already exists.` |
+| BR-01 e-mail | `AuthService.EnsureEmailIsAvailableAsync` | `IX_Users_Email` | `An account with this e-mail address already exists.` |
+| BR-04 project name per owner | `ProjectService.EnsureNameIsAvailableAsync` | `IX_Projects_OwnerId_NormalizedName` | `A project with this name already exists.` |
 
 The guard handles the normal case with a clear message. The index makes two simultaneous requests end in the same
 409 instead of a 500.

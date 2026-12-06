@@ -19,9 +19,12 @@ namespace ProjectOptimizerTests.Infrastructure
 			CriticalPathCalculator = new CriticalPathCalculator();
 			ScenarioBuilder = new ScenarioBuilder(CriticalPathCalculator);
 			ResourceLimitCalculator = new ResourceLimitCalculator();
+			MatrixBuilder = new DependencyMatrixBuilder();
+			Optimizer = new ProcessOptimizer();
 			Cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = CacheSizeLimit });
-			Analyzer = new DiagramAnalyzer(Parser, Validator, Indexer, ScenarioBuilder, Cache);
+			Analyzer = new DiagramAnalyzer(Parser, Validator, Indexer, ScenarioBuilder, MatrixBuilder, Optimizer, Cache);
 			DiagramFactory = new DiagramFactory(Analyzer, ResourceLimitCalculator);
+			JsonConverter = new ProcessJsonConverter();
 		}
 
 		public IBpmnGraphParser Parser { get; }
@@ -31,6 +34,9 @@ namespace ProjectOptimizerTests.Infrastructure
 		public ICriticalPathCalculator CriticalPathCalculator { get; }
 		public IScenarioBuilder ScenarioBuilder { get; }
 		public IResourceLimitCalculator ResourceLimitCalculator { get; }
+		public IDependencyMatrixBuilder MatrixBuilder { get; }
+		public IProcessOptimizer Optimizer { get; }
+		public IProcessJsonConverter JsonConverter { get; }
 		public IMemoryCache Cache { get; }
 		public IDiagramAnalyzer Analyzer { get; }
 		public IDiagramFactory DiagramFactory { get; }

@@ -16,9 +16,11 @@ namespace ProjectOptimizerAPI.Controllers
 		/// <param name="projectId">The identifier of the project.</param>
 		/// <returns>The current diagram.</returns>
 		/// <response code="200">The current diagram.</response>
-		/// <response code="404">No project exists with the given identifier.</response>
+		/// <response code="401">No valid bearer token was sent.</response>
+		/// <response code="404">You have no project with the given identifier.</response>
 		[HttpGet]
 		[ProducesResponseType(typeof(ApiResponse<DiagramDTO>), StatusCodes.Status200OK)]
+		[ProducesResponseType(typeof(ApiResponse), StatusCodes.Status401Unauthorized)]
 		[ProducesResponseType(typeof(ApiResponse), StatusCodes.Status404NotFound)]
 		public async Task<IActionResult> GetDiagram(Guid projectId) => Success(await diagramService.GetDiagramAsync(projectId));
 
@@ -28,12 +30,14 @@ namespace ProjectOptimizerAPI.Controllers
 		/// <returns>The saved diagram.</returns>
 		/// <response code="200">The diagram was overwritten.</response>
 		/// <response code="400">The body is invalid, the XML is not well-formed or not a BPMN document, contains a DTD, exceeds 2 MiB or has more than 1000 flow nodes.</response>
-		/// <response code="404">No project exists with the given identifier.</response>
+		/// <response code="401">No valid bearer token was sent.</response>
+		/// <response code="404">You have no project with the given identifier.</response>
 		/// <response code="413">The request body exceeds the maximum request size.</response>
 		[HttpPut]
 		[RequestSizeLimit(AnalysisLimits.MaxSaveRequestBytes)]
 		[ProducesResponseType(typeof(ApiResponse<DiagramDTO>), StatusCodes.Status200OK)]
 		[ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
+		[ProducesResponseType(typeof(ApiResponse), StatusCodes.Status401Unauthorized)]
 		[ProducesResponseType(typeof(ApiResponse), StatusCodes.Status404NotFound)]
 		[ProducesResponseType(typeof(ApiResponse), StatusCodes.Status413PayloadTooLarge)]
 		public async Task<IActionResult> SaveDiagram(Guid projectId, [FromBody] DiagramSaveDTO request) =>
@@ -44,13 +48,15 @@ namespace ProjectOptimizerAPI.Controllers
 		/// <param name="request">The states and branches of the frontend export.</param>
 		/// <returns>The saved diagram with the generated BPMN XML.</returns>
 		/// <response code="200">The diagram was overwritten.</response>
-		/// <response code="400">The body is invalid, an id is not a valid BPMN identifier or is used twice, a state type is not a BPMN element type, a state has several default branches, or the generated XML exceeds the diagram limits.</response>
-		/// <response code="404">No project exists with the given identifier.</response>
+		/// <response code="400">The body is invalid or contains a null state or branch, an id is not a valid BPMN identifier or is used twice, a state type is not a BPMN element type, a state has several default branches, or the generated XML exceeds the diagram limits.</response>
+		/// <response code="401">No valid bearer token was sent.</response>
+		/// <response code="404">You have no project with the given identifier.</response>
 		/// <response code="413">The request body exceeds the maximum request size.</response>
 		[HttpPut("json")]
 		[RequestSizeLimit(AnalysisLimits.MaxSaveRequestBytes)]
 		[ProducesResponseType(typeof(ApiResponse<DiagramDTO>), StatusCodes.Status200OK)]
 		[ProducesResponseType(typeof(ApiResponse), StatusCodes.Status400BadRequest)]
+		[ProducesResponseType(typeof(ApiResponse), StatusCodes.Status401Unauthorized)]
 		[ProducesResponseType(typeof(ApiResponse), StatusCodes.Status404NotFound)]
 		[ProducesResponseType(typeof(ApiResponse), StatusCodes.Status413PayloadTooLarge)]
 		public async Task<IActionResult> SaveJsonDiagram(Guid projectId, [FromBody] ProcessDiagram request) =>
@@ -60,9 +66,11 @@ namespace ProjectOptimizerAPI.Controllers
 		/// <param name="projectId">The identifier of the project.</param>
 		/// <returns>The BPMN XML as a file attachment.</returns>
 		/// <response code="200">The BPMN XML file.</response>
-		/// <response code="404">No project exists with the given identifier.</response>
+		/// <response code="401">No valid bearer token was sent.</response>
+		/// <response code="404">You have no project with the given identifier.</response>
 		[HttpGet("file")]
 		[ProducesResponseType(typeof(string), StatusCodes.Status200OK, XmlContentType)]
+		[ProducesResponseType(typeof(ApiResponse), StatusCodes.Status401Unauthorized)]
 		[ProducesResponseType(typeof(ApiResponse), StatusCodes.Status404NotFound, "application/json")]
 		public async Task<IActionResult> DownloadDiagram(Guid projectId)
 		{

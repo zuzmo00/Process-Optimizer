@@ -1,5 +1,3 @@
-using ProjectOptimizerAPI.Lib.Analysis;
-
 namespace ProjectOptimizerAPI.Lib.Analysis.Model
 {
 	public sealed record IndexedDiagram(

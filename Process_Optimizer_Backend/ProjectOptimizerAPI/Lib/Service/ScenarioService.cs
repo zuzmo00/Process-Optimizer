@@ -24,13 +24,7 @@ namespace ProjectOptimizerAPI.Lib.Service
 				throw new ConflictException(ErrorMessages.TooManyScenariosToList);
 			}
 
-			var scenarios = new List<ScenarioDTO>();
-			for (var index = 0L; index < indexed.Count; index++)
-			{
-				scenarios.Add(BuildScenario(indexed, index));
-			}
-
-			return scenarios;
+			return Enumerable.Range(0, (int)indexed.Count).Select(index => BuildScenario(indexed, index)).ToList();
 		}
 
 		public async Task<ScenarioDTO> GetScenarioAsync(Guid projectId, long index)

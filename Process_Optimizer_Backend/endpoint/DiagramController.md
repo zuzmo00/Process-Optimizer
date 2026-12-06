@@ -2,6 +2,10 @@
 
 The project's diagram. One per project, stored as BPMN XML. Saving **overwrites** it: no history, last save wins.
 
+Every request needs `Authorization: Bearer <accessToken>` ([AuthController](AuthController.md)); without a valid
+token → `401` "Authentication is required." (checked first). Only your own projects: another user's project → `404`,
+same as an unknown id.
+
 ## Save frontend JSON
 
 ```http
@@ -45,7 +49,7 @@ Content-Type: application/json
 }
 ```
 
-Errors: `400` invalid id/type, duplicate id, two `nor` branches from one state · `404` · `413` body > 3 MB.
+Errors: `400` null state/branch, invalid id/type, duplicate id, two `nor` branches from one state · `401` · `404` · `413` body > 3 MB.
 
 ## Save BPMN XML
 
@@ -60,7 +64,7 @@ Content-Type: application/json
 
 Durations and costs go in `po:duration` / `po:cost`. → `200`, same shape as above.
 
-Errors: `400` malformed XML, DTD, not BPMN, > 2 MB or > 1000 nodes · `404`. On `400` the stored diagram is unchanged.
+Errors: `400` malformed XML, DTD, not BPMN, > 2 MB or > 1000 nodes · `401` · `404`. On `400` the stored diagram is unchanged.
 
 ## Get diagram
 
@@ -68,7 +72,7 @@ Errors: `400` malformed XML, DTD, not BPMN, > 2 MB or > 1000 nodes · `404`. On 
 GET /api/projects/{projectId}/diagram
 ```
 
-→ same shape as the save response. Errors: `404`.
+→ same shape as the save response. Errors: `401` · `404`.
 
 ## Download .bpmn
 
@@ -76,4 +80,4 @@ GET /api/projects/{projectId}/diagram
 GET /api/projects/{projectId}/diagram/file
 ```
 
-→ raw XML (`application/xml`), no envelope, downloaded as `<project name>.bpmn`. Errors: `404`.
+→ raw XML (`application/xml`), no envelope, downloaded as `<project name>.bpmn`. Errors: `401` · `404`.

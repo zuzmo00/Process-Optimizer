@@ -1,6 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
-using ProjectOptimizerAPI.Lib.Analysis;
 using ProjectOptimizerLib.Enum;
 
 namespace ProjectOptimizerAPI.Lib.Analysis.Model

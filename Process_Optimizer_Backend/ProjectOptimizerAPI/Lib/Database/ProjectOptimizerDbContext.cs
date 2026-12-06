@@ -5,6 +5,7 @@ namespace ProjectOptimizerAPI.Lib.Database
 {
 	public class ProjectOptimizerDbContext(DbContextOptions<ProjectOptimizerDbContext> options) : DbContext(options)
 	{
+		public DbSet<User> Users => Set<User>();
 		public DbSet<Project> Projects => Set<Project>();
 		public DbSet<Diagram> Diagrams => Set<Diagram>();
 
