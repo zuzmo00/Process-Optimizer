@@ -67,12 +67,7 @@ export class ProcessExporter {
     // Extract all states (activities, events, gateways)
     const states: StateNode[] = elementRegistry
       .filter((element: any) => {
-        return (
-          element.type !== 'label' &&
-          element.type !== 'bpmn:SequenceFlow' &&
-          element.type !== 'bpmn:Process' &&
-          element.type !== 'bpmn:Collaboration'
-        );
+        return !element.labelTarget && element.businessObject?.$instanceOf('bpmn:FlowNode');
       })
       .map((element: any) => {
         const bo = element.businessObject;
@@ -80,13 +75,13 @@ export class ProcessExporter {
         const time =
           (typeof bo.get === 'function' ? bo.get('time') : bo.time) ||
           bo.$attrs?.time ||
-          bo.$attrs?.['optimizer:time'] ||
+          bo.$attrs?.['optimizer:time'] || bo.duration ||
           '';
 
         const price =
           (typeof bo.get === 'function' ? bo.get('price') : bo.price) ||
           bo.$attrs?.price ||
-          bo.$attrs?.['optimizer:price'] ||
+          bo.$attrs?.['optimizer:price'] || bo.cost ||
           '';
 
         // Depends_on: nodes that connect INTO this element (A -> B means B depends on A)
@@ -112,7 +107,7 @@ export class ProcessExporter {
 
     // Extract all branches with their branch types (xor, nor, and, or, sequence)
     const branches: Branch[] = elementRegistry
-      .filter((element: any) => element.type === 'bpmn:SequenceFlow')
+      .filter((element: any) => !element.labelTarget && element.type === 'bpmn:SequenceFlow')
       .map((flow: any) => ({
         id: flow.id,
         name: flow.businessObject?.name || '',

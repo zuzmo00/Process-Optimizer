@@ -33,20 +33,11 @@ export function BranchTypeEntry(props: any) {
   };
 
   const setValue = (value: string) => {
-    try {
-      modeling.updateModdleProperties(element, element.businessObject, {
-        branchType: value,
-      });
-    } catch {
-      modeling.updateProperties(element, {
-        branchType: value,
-      });
+    modeling.updateProperties(element, { branchType: value });
+    const source = element.source;
+    if (value === 'nor' || source.businessObject.default === element.businessObject) {
+      modeling.updateProperties(source, { default: value === 'nor' ? element.businessObject : undefined });
     }
-    if (!element.businessObject.$attrs) {
-      element.businessObject.$attrs = {};
-    }
-    element.businessObject.$attrs['optimizer:branchType'] = value;
-    element.businessObject.branchType = value;
   };
 
   const getOptions = () => [

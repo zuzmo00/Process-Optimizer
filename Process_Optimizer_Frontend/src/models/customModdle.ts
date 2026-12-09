@@ -31,3 +31,14 @@ export const customModdle = {
     },
   ],
 };
+
+
+export const backendModdle = {
+  name: 'BackendMetrics',
+  prefix: 'po',
+  uri: 'http://projectoptimizer.app/schema/bpmn/1.0',
+  types: [{
+    name: 'Metrics', isAbstract: true, extends: ['bpmn:FlowNode'],
+    properties: ['duration', 'cost'].map(name => ({ name, isAttr: true, type: 'String' })),
+  }],
+};

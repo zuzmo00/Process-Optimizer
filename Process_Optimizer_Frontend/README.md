@@ -13,7 +13,7 @@ Follow these steps to initialize and run the project locally.
 ### 1. Prerequisites
 
 Ensure you have the following installed on your machine:
-- **Node.js** (v18 or higher recommended): [Download Node.js](https://nodejs.org/)
+- **Node.js** (tested with v24): [Download Node.js](https://nodejs.org/)
 - **npm** (comes bundled with Node.js)
 
 ### 2. Navigate to the Frontend Directory
@@ -32,7 +32,17 @@ Install all required packages (including `bpmn-js`, `bpmn-js-properties-panel`, 
 npm install
 ```
 
-### 4. Start the Development Server
+### 4. Connect to the API
+
+Start the [backend](../Process_Optimizer_Backend/README.md) in a separate terminal from the repository root.
+
+```bash
+dotnet run --project Process_Optimizer_Backend/ProjectOptimizerAPI --launch-profile http
+```
+
+Vite forwards `/api` to `http://localhost:5212`. To change the target, set `API_TARGET` in the frontend's local `.env` and restart Vite. When deploying the static build, route `/api` to the backend on the same origin.
+
+### 5. Start the Development Server
 
 Launch the Vite local development server:
 
@@ -43,6 +53,31 @@ npm run dev
 Once running, Vite will display the local URL in your terminal (typically `http://localhost:5173`). Open this URL in your web browser to start using the modeler.
 
 ---
+
+## Working with the API
+
+Use **Sign in → Create account** to register, then open a project or choose **New project**. A new project keeps the current drawing in the editor. Click **Save diagram** to replace the server's starter diagram. Each save replaces the previous version. **Analyze** and **Download BPMN** use the last saved diagram.
+
+**Save diagram** preserves the BPMN layout and writes numeric `po:duration` and `po:cost` alongside the editor values. Enter a plain number in project units, a duration such as `2h 30m`, or a price in the project's currency such as `25 EUR`. **Save as JSON** sends the graph below and reloads the generated layout. Extensions outside that format are lost. Use BPMN gateways to define the actual split logic.
+
+Requests use the paths below with the `/api` prefix. The JWT is stored in sessionStorage and sent as a Bearer token on protected requests. Sign out clears it. The client reads JSON results from `data`, displays validation errors from `errors` or `message`, and handles HTTP 204 and file responses separately.
+
+| Method | Path | Request data |
+| --- | --- | --- |
+| POST | /auth/register | displayName (2–100), email, password (15–128) |
+| POST | /auth/login | email, password |
+| GET | /auth/me | Current session |
+| GET, POST | /projects | List or create with name, description, timeUnit, currency |
+| GET, PUT, DELETE | /projects/{id} | PUT replaces settings. Name up to 100 characters, description up to 1000 or null, Minutes/Hours/Days/Weeks, three uppercase currency letters |
+| GET, PUT | /projects/{id}/diagram | PUT accepts `{ "bpmnXml": "…" }` |
+| PUT | /projects/{id}/diagram/json | states, branches |
+| GET | /projects/{id}/diagram/file | Raw BPMN download |
+| GET | /projects/{id}/scenario-count | Scenario count |
+| GET | /projects/{id}/scenarios | Up to 1000 scenarios |
+| GET | /projects/{id}/scenarios/{index} | Zero-based index |
+| GET | /projects/{id}/resource-limits | basis=Planned or Pessimistic |
+| GET | /projects/{id}/matrix | Dependency matrix |
+| GET | /projects/{id}/optimization | objective=Time or Cost |
 
 ## 🛠 Available Scripts
 
@@ -65,7 +100,9 @@ The codebase is organized following Object-Oriented and modular design patterns:
 src/
 ├── components/                  # React UI Presentation Layer
 │   ├── BpmnCanvas.tsx           # BPMN canvas & properties panel lifecycle container
-│   ├── HeaderBar.tsx            # Top application bar with Save & Export action
+│   ├── HeaderBar.tsx            # Account and project actions
+│   ├── Forms.tsx                # Authentication and project settings
+│   ├── Analysis.tsx             # Scenarios, limits, matrix and optimization
 │   └── JsonPreviewModal.tsx     # Modal displaying the exported JSON graph & copy tool
 ├── models/                      # Domain Models & Schemas
 │   ├── ProcessTypes.ts          # TypeScript interfaces (StateNode, Branch, ProcessExportData)
@@ -78,6 +115,8 @@ src/
 │   ├── CustomPropertiesProvider.ts # OOP Provider class managing panel entries and groups
 │   └── index.ts                 # Module bundle for diagram-js injection
 ├── services/                    # Business Logic & Process Services
+│   ├── api.ts                   # HTTP client and session handling
+│   ├── diagramXml.ts            # BPMN metric conversion
 │   └── ProcessExporter.ts       # OOP Service class extracting DAG dependencies & branch types
 ├── constants/                   # Static Configuration & Templates
 │   └── initialDiagramXml.ts     # Default starter BPMN 2.0 diagram
@@ -110,7 +149,7 @@ src/
   - `sequence`: Standard unconditioned progression.
 
 ### 4. Backend Export Format
-Clicking **Save & Export JSON** in the top navigation bar extracts a clean graph payload ready to be sent to your optimization backend:
+Clicking **Preview JSON** in the top navigation bar extracts a clean graph payload ready to be sent to your optimization backend:
 
 ```json
 {

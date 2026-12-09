@@ -7,31 +7,13 @@ export function PriceEntry(props: any) {
   const debounce = useService('debounceInput');
   const translate = useService('translate');
 
-  const getValue = () => {
-    const bo = element.businessObject;
-    return (
-      (typeof bo.get === 'function' ? bo.get('price') : bo.price) ||
-      bo.$attrs?.price ||
-      bo.$attrs?.['optimizer:price'] ||
-      ''
-    );
-  };
+  const getValue = () => element.businessObject.price ?? element.businessObject.cost ?? '';
 
   const setValue = (value: string) => {
-    try {
-      modeling.updateModdleProperties(element, element.businessObject, {
-        price: value || undefined,
-      });
-    } catch {
-      modeling.updateProperties(element, {
-        price: value || undefined,
-      });
-    }
-    if (!element.businessObject.$attrs) {
-      element.businessObject.$attrs = {};
-    }
-    element.businessObject.$attrs['optimizer:price'] = value;
-    element.businessObject.price = value;
+    modeling.updateProperties(element, {
+      price: value || undefined,
+      cost: undefined,
+    });
   };
 
   return TextFieldEntry({

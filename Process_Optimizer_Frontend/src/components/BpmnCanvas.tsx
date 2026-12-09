@@ -5,7 +5,7 @@ import {
   BpmnPropertiesProviderModule,
 } from 'bpmn-js-properties-panel';
 import { customPropertiesProviderModule } from '../properties-panel';
-import { customModdle } from '../models/customModdle';
+import { customModdle, backendModdle } from '../models/customModdle';
 import { initialDiagramXml } from '../constants/initialDiagramXml';
 
 interface BpmnCanvasProps {
@@ -22,6 +22,7 @@ export const BpmnCanvas: React.FC<BpmnCanvasProps> = ({ onModelerReady }) => {
     // Instantiate Modeler with properties panel and custom provider
     const modeler = new BpmnModeler({
       container: containerRef.current,
+      debounceInput: false,
       propertiesPanel: {
         parent: propertiesPanelRef.current,
       },
@@ -32,29 +33,29 @@ export const BpmnCanvas: React.FC<BpmnCanvasProps> = ({ onModelerReady }) => {
       ],
       moddleExtensions: {
         optimizer: customModdle,
-      },
-      keyboard: {
-        bindTo: document,
+        po: backendModdle,
       },
     });
 
-    // Import starter diagram
+    let disposed = false;
     modeler
       .importXML(initialDiagramXml)
       .then(() => {
+        if (disposed) return;
         const canvas = modeler.get('canvas') as any;
         canvas.zoom('fit-viewport');
         onModelerReady(modeler);
       })
       .catch((err: any) => {
-        console.error('Error importing BPMN XML:', err);
+        if (!disposed) console.error('Error importing BPMN XML:', err);
       });
 
     return () => {
+      disposed = true;
       modeler.destroy();
       onModelerReady(null);
     };
-  }, []);
+  }, [onModelerReady]);
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'row', overflow: 'hidden' }}>
@@ -72,7 +73,7 @@ export const BpmnCanvas: React.FC<BpmnCanvasProps> = ({ onModelerReady }) => {
       <div
         ref={propertiesPanelRef}
         style={{
-          width: '320px',
+          width: 'min(320px, 36vw)',
           height: '100%',
           borderLeft: '1px solid #d0d0d0',
           backgroundColor: '#f8f8f8',

@@ -7,31 +7,13 @@ export function TimeEntry(props: any) {
   const debounce = useService('debounceInput');
   const translate = useService('translate');
 
-  const getValue = () => {
-    const bo = element.businessObject;
-    return (
-      (typeof bo.get === 'function' ? bo.get('time') : bo.time) ||
-      bo.$attrs?.time ||
-      bo.$attrs?.['optimizer:time'] ||
-      ''
-    );
-  };
+  const getValue = () => element.businessObject.time ?? element.businessObject.duration ?? '';
 
   const setValue = (value: string) => {
-    try {
-      modeling.updateModdleProperties(element, element.businessObject, {
-        time: value || undefined,
-      });
-    } catch {
-      modeling.updateProperties(element, {
-        time: value || undefined,
-      });
-    }
-    if (!element.businessObject.$attrs) {
-      element.businessObject.$attrs = {};
-    }
-    element.businessObject.$attrs['optimizer:time'] = value;
-    element.businessObject.time = value;
+    modeling.updateProperties(element, {
+      time: value || undefined,
+      duration: undefined,
+    });
   };
 
   return TextFieldEntry({
